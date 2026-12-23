@@ -90,6 +90,14 @@ test.describe("Recalls page", () => {
     await expect(page.getByText("Not checked", { exact: true })).toBeVisible();
   });
 
+  test("warns when Solana shows a newer update than this copy", async ({ page }) => {
+    await serve(page, buildFeed(1, 2), buildFeed(0).head);
+    await page.goto("/recalls");
+    await expect(page.getByRole("alert").filter({ hasText: /newer update than this copy/i })).toHaveClass(/Warning/);
+    await save(page, `Finding https://doi.org/${HELD}`);
+    await expect(page.getByText("On hold", { exact: true })).toBeVisible();
+  });
+
   test("keeps working when Solana cannot be reached, and says so", async ({ page }) => {
     await serve(page, buildFeed(), null);
     await page.goto("/recalls");

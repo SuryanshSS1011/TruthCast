@@ -9,7 +9,7 @@ This version covers research retractions. Facts are matched by DOI, so a fact wi
 1. **Feed.** Once a day, a script reads publisher notices (Crossref) and Retraction Watch, and adds what changed to a log that can only grow.
 2. **Witnesses.** Each witness reads the same sources itself. It co-signs only if the newest notice about each changed paper matches its source, nothing is repeated, nothing earlier was changed, and nothing has been missing for more than two days. Two of three must agree.
 3. **Your device.** It downloads the log, checks the signatures and compares it with your saved facts locally. Only when a paper has a notice is its DOI sent to Crossref, to read the publisher's record.
-4. **Public record.** The signed summary of each published log is also posted to Solana's free test network. Your device compares its copy with that record, so the feed cannot show you a different history from everyone else. If they differ, the page and the assistant say so, and "no notice" becomes "not checked".
+4. **Public record.** The signed summary of each published log is also posted to Solana's free test network. Your device compares its copy with that record, so the feed cannot show you a different history from everyone else. If they differ, the page and the assistant say so, and "no notice" becomes "not checked". If Solana already shows a newer update than your copy, they say that a recent notice may be missing.
 5. **Holds.** One source is enough for a hold. "Retracted" needs both the publisher's live record and Retraction Watch.
 
 A notice holds a source, a status, a date and a fingerprint of the DOI. It has no room for text, and it can never change or delete a saved fact.
@@ -78,6 +78,8 @@ The feed is plain files, so any static host works. Set `NEXT_PUBLIC_RECALL_FEED_
 Run `checkpoint` after each `publish`. If `SOLANA_PRIVATE_KEY` is not set, the first run makes a test wallet and asks you to fund it for free at https://faucet.solana.com. Use a wallet that holds nothing of value. The first checkpoint adds the wallet's public address to `trust.json`; commit that change so every device starts checking. The command refuses to post to any network except the test one (devnet).
 
 A checkpoint holds the number of notices, a hash of the log, the time and the signatures. It counts only if the feed and two witnesses signed it, whoever posted it. So anyone who catches them signing two different histories can post the second one to the same address as proof.
+
+To see the check work, run `bash packages/recall/scripts/fork-test.sh` from the main folder after a checkpoint. It signs a false history with your own test keys, hands it to a pretend user, and shows that the public record exposes it. It posts nothing.
 
 ## Known limits
 
