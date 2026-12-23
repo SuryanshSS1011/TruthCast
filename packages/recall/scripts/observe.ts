@@ -1,0 +1,122 @@
+// Fetches what the two sources say. The feed and every witness each run this themselves.
+
+import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
+import { parse } from "csv-parse";
+import type { Observed, Word } from "../src/keeper.js";
+import { publisherSaysRetracted } from "../src/publisher.js";
+
+const WATCH_CSV = "https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv";
+const CROSSREF = "https://api.crossref.org/works";
+const UPDATE_TYPES = ["retraction", "withdrawal", "removal"];
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const isDoi = (text: string) => /^10\.\d{4,9}\/\S+$/.test(text);
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Retraction Watch writes dates as "12/31/2026 0:00". */
+export function watchDate(text: string): string | null {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(text.trim());
+  return m ? `${m[3]}-${pad(Number(m[1]))}-${pad(Number(m[2]))}` : null;
+}
+
+/** `file` reads a downloaded copy instead of the network. */
+export async function observeRetractionWatch(file?: string): Promise<Observed> {
+  let input: Readable;
+  if (file) {
+    input = createReadStream(file);
+  } else {
+    const response = await fetch(WATCH_CSV);
+    if (!response.ok || !response.body) throw new Error(`Retraction Watch data answered ${response.status}`);
+    input = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
+  }
+  const observed: Observed = {};
+  const rows = input.pipe(parse({ columns: true, relax_quotes: true, relax_column_count: true, bom: true }));
+  for await (const row of rows as AsyncIterable<Record<string, string>>) {
+    const kind = { Retraction: "retraction", Reinstatement: "reinstatement" }[row.RetractionNature ?? ""] as Word["kind"] | undefined;
+    const doi = (row.OriginalPaperDOI ?? "").trim().toLowerCase();
+    const date = watchDate(row.RetractionDate ?? "");
+    if (!kind || !date || !isDoi(doi)) continue;
+    const before = observed[doi]?.["retraction-watch"];
+    // The latest word wins. On the same day, keep the retraction: a needless hold is the safer mistake.
+    if (!before || date > before.date || (date === before.date && kind === "retraction")) {
+      observed[doi] = { "retraction-watch": { kind, date } };
+    }
+  }
+  return observed;
+}
+
+type DateParts = { "date-parts"?: (number | null)[][] };
+type NoticeWork = {
+  created?: DateParts;
+  "update-to"?: { DOI?: string; type?: string; source?: string; updated?: DateParts }[];
+};
+
+function crossrefDate(value?: DateParts): string | null {
+  const [year, month, day] = value?.["date-parts"]?.[0] ?? [];
+  return year ? `${String(year).padStart(4, "0")}-${pad(month ?? 1)}-${pad(day ?? 1)}` : null;
+}
+
+async function crossref(url: string): Promise<any> {
+  for (let attempt = 0; ; attempt++) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    if (response.ok) return ((await response.json()) as { message: unknown }).message;
+    if (attempt === 5 || (response.status !== 429 && response.status < 500)) throw new Error(`Crossref answered ${response.status}`);
+    await pause(5000 * 2 ** attempt);
+  }
+}
+
+/** Publisher notices added or changed since a day, or all of them when `since` is left out. */
+export async function observePublishers(since?: string): Promise<Observed> {
+  const observed: Observed = {};
+  for (const type of UPDATE_TYPES) {
+    let cursor = "*";
+    for (;;) {
+      const url = new URL(CROSSREF);
+      url.searchParams.set("filter", [`update-type:${type}`, ...(since ? [`from-update-date:${since}`] : [])].join(","));
+      url.searchParams.set("select", "DOI,created,update-to");
+      url.searchParams.set("rows", "1000");
+      url.searchParams.set("cursor", cursor);
+      const page = await crossref(url.href);
+      for (const work of page.items as NoticeWork[]) {
+        for (const u of work["update-to"] ?? []) {
+          const doi = (u.DOI ?? "").trim().toLowerCase();
+          const date = crossrefDate(u.updated) ?? crossrefDate(work.created);
+          if (u.source !== "publisher" || !UPDATE_TYPES.includes((u.type ?? "").toLowerCase()) || !date || !isDoi(doi)) continue;
+          const before = observed[doi]?.publisher;
+          if (!before || date > before.date) observed[doi] = { publisher: { kind: "retraction", date } };
+        }
+      }
+      cursor = page["next-cursor"];
+      if (page.items.length < 1000 || !cursor) break;
+      await pause(1000);
+    }
+  }
+  return observed;
+}
+
+export function merge(...parts: Observed[]): Observed {
+  const all: Observed = {};
+  for (const part of parts) for (const [doi, words] of Object.entries(part)) all[doi] = { ...all[doi], ...words };
+  return all;
+}
+
+/**
+ * Publishers rarely announce a reversal, so when Retraction Watch reports one, read the
+ * publisher's record of that paper again.
+ */
+export async function recheckReversals(observed: Observed, today: string): Promise<Observed> {
+  const result = { ...observed };
+  for (const [doi, words] of Object.entries(observed)) {
+    if (words["retraction-watch"]?.kind !== "reinstatement") continue;
+    try {
+      const retracted = publisherSaysRetracted(await crossref(`${CROSSREF}/${encodeURIComponent(doi)}`));
+      const date = words.publisher?.date ?? today;
+      result[doi] = { ...words, publisher: retracted ? { kind: "retraction", date } : { kind: "reinstatement", date: today } };
+    } catch {
+      // Unreadable: leave the publisher's last known word in place.
+    }
+    await pause(250);
+  }
+  return result;
+}

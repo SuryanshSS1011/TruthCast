@@ -88,6 +88,23 @@ export default function Navbar() {
 
         {/* Right side */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+          <Link href="/recalls" style={{ textDecoration: 'none' }}>
+            <Typography
+              sx={{
+                fontFamily: "'DM Mono', monospace",
+                fontSize: '0.6875rem',
+                letterSpacing: '0.1em',
+                textTransform: 'uppercase',
+                color: COLORS.text.muted,
+                transition: 'color 0.2s ease',
+                '&:hover': {
+                  color: COLORS.text.secondary,
+                },
+              }}
+            >
+              Recalls
+            </Typography>
+          </Link>
           <Link href="/history" style={{ textDecoration: 'none' }}>
             <Typography
               sx={{

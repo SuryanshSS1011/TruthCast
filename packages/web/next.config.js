@@ -14,7 +14,7 @@ const nextConfig = {
     ],
     esmExternals: 'loose',
   },
-  transpilePackages: ['@truthcast/shared'],
+  transpilePackages: ['@truthcast/shared', '@truthcast/recall'],
   webpack: (config, { isServer }) => {
     if (isServer) {
       // Mark native modules and pipeline as external to prevent bundling issues
@@ -25,13 +25,13 @@ const nextConfig = {
         '@truthcast/pipeline',
         '@google/generative-ai',
       );
-
-      // Resolve .ts files when .js is requested (for ES module imports)
-      config.resolve.extensionAlias = {
-        '.js': ['.js', '.ts'],
-        '.mjs': ['.mjs', '.mts'],
-      };
     }
+
+    // Resolve .ts files when .js is requested (for ES module imports)
+    config.resolve.extensionAlias = {
+      '.js': ['.js', '.ts'],
+      '.mjs': ['.mjs', '.mts'],
+    };
     return config;
   },
 }

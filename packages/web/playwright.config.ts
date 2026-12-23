@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { TEST_TRUST } from "./tests/recallKeys";
 
 /**
  * TruthCast Playwright Configuration
@@ -75,5 +76,6 @@ export default defineConfig({
     url: "http://localhost:3000",
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000,
+    env: { NEXT_PUBLIC_RECALL_TRUST: JSON.stringify(TEST_TRUST) },
   },
 });

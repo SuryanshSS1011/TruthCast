@@ -1,0 +1,83 @@
+# TruthCast recall network
+
+When a study is retracted, this finds the saved facts that rest on it and puts them on hold, for people and for AI assistants. It uses only free services.
+
+This version covers research retractions. Facts are matched by DOI, so a fact without one is shown as "not watched".
+
+## How it works
+
+1. **Feed.** Once a day, a script reads publisher notices (Crossref) and Retraction Watch, and adds what changed to a log that can only grow.
+2. **Witnesses.** Each witness reads the same sources itself. It co-signs only if every new notice is backed by its source, nothing earlier was changed, and nothing has been missing for more than two days. Two of three must agree.
+3. **Your device.** It downloads the log, checks the signatures and compares it with your saved facts locally. Only when a paper has a notice is its DOI sent to Crossref, to read the publisher's record.
+4. **Holds.** One source is enough for a hold. "Retracted" needs both the publisher's live record and Retraction Watch.
+
+A notice holds a source, a status, a date and a fingerprint of the DOI. It has no room for text, and it can never change or delete a saved fact.
+
+### Clearing a hold
+
+If a retraction is reversed but a source never updates its record, the hold would stay forever. A person can clear it on the Recalls page or with `cli clear`. The hold comes back if a source says something new. The assistant connection has no way to clear one.
+
+## Try it on your computer
+
+```bash
+npm install
+npm run feed --workspace=packages/recall -- dev   # makes keys, reads both sources, builds the feed
+npm run dev                                       # then open http://localhost:3000/recalls
+```
+
+`dev` writes your public keys to `trust.json` and your private keys to `.recall-keys/`, which git ignores. The first run downloads the full history and can take several minutes. Add `--since 2026-12-01` to read only recent publisher notices.
+
+One person holding every witness key adds no real protection. Before a public launch, separate organizations need to run the witnesses.
+
+## Connect an AI assistant
+
+The assistant gets two tools over MCP: `save_fact` and `check_facts`.
+
+```json
+{
+  "mcpServers": {
+    "truthcast-recall": {
+      "command": "npm",
+      "args": ["run", "--silent", "--prefix", "/path/to/truthcast/packages/recall", "mcp"],
+      "env": { "RECALL_FEED_URL": "/path/to/truthcast/packages/web/public/feed" }
+    }
+  }
+}
+```
+
+The same saved facts are available on the command line:
+
+```bash
+npm run cli --workspace=packages/recall -- save "Finding, https://doi.org/10.xxxx/yyyy"
+npm run cli --workspace=packages/recall -- check
+npm run cli --workspace=packages/recall -- clear <ID> "why"
+npm run cli --workspace=packages/recall -- undo <ID>
+```
+
+Facts are stored in `~/.truthcast`. The website keeps its own list in the browser; the two are not linked yet.
+
+## Run the real feed
+
+| Step | Command (`npm run feed --workspace=packages/recall -- …`) | Who |
+|---|---|---|
+| 1 | `observe --since <a week ago>` | feed |
+| 2 | `propose` | feed, with `RECALL_FEED_KEY` |
+| 3 | `observe`, then `cosign --name witness-1 --state <file>` | each witness, with its own `RECALL_WITNESS_KEY` |
+| 4 | `publish` | feed; refuses with fewer than two valid co-signatures |
+
+A witness's first run must read the full history, so leave out `--since` that time. The feed is plain files, so any static host works. Set `NEXT_PUBLIC_RECALL_FEED_URL` if it is not served from `/feed`.
+
+## Known limits
+
+- If both sources are wrong, the recall is wrong too. Crossref also hosts the Retraction Watch data, so the two are separate records but not fully separate organizations.
+- Two stolen witness keys plus the feed key can cause false holds or hide a notice. They cannot confirm a false recall.
+- There is no way yet to replace a stolen key other than releasing a new `trust.json`.
+- Publisher reversals are only looked for when Retraction Watch reports one.
+
+## Tests
+
+```bash
+npm run test-recall
+```
+
+`test/attacks.test.ts` runs the real code through every combination of compromised feed, witnesses and sources.

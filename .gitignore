@@ -41,3 +41,7 @@ output-phase3-test.mp3
 playwright-report/
 test-results/
 *.tsbuildinfo
+
+# Recall network: private signing keys and locally built feed
+.recall-keys/
+packages/web/public/feed/

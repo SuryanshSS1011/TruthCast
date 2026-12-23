@@ -29,6 +29,7 @@
     "@sentry/nextjs": "^10.46.0",
     "@tailwindcss/postcss": "^4.2.2",
     "@truthcast/pipeline": "*",
+    "@truthcast/recall": "*",
     "@truthcast/shared": "*",
     "autoprefixer": "^10.4.27",
     "canvas-confetti": "^1.9.4",

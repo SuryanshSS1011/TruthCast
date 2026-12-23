@@ -56,6 +56,8 @@ truthcast/
 │   │   │   └── layout.tsx               # Root layout
 │   │   └── components/                  # React components (when Phase 6 complete)
 │   │
+│   ├── recall/                          # Recall network: retraction feed, witnesses, holds, MCP server (see its README)
+│   │
 │   └── extension/                       # Chrome Manifest V3 extension (Phase 7)
 │       ├── manifest.json                # V3 manifest with host permissions
 │       ├── content.js                   # Text selection UI (500ms debounce, 10 char min)
