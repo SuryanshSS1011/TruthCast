@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { Connection } from "@solana/web3.js";
+import { encodeCheckpoint } from "../src/checkpoint.js";
 import {
   EMPTY_ROOT,
   HeadSchema,
@@ -19,6 +21,7 @@ import {
 } from "../src/log.js";
 import { newWitnessState, proposeNotices, reviewAndCosign, type Coverage, type Observed, type WitnessState } from "../src/keeper.js";
 import { CHUNK_SIZE, chunkName, decodeChunk, encodeNotice } from "../src/sync.js";
+import { DEVNET_URL, keypairFrom, newTestWallet, postMemo } from "./solana.js";
 import { merge, observePublishers, observeRetractionWatch, recheckReversals } from "./observe.js";
 
 const PACKAGE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +42,8 @@ const { positionals, values: flags } = parseArgs({
     "watch-only": { type: "boolean", default: false },
   },
 });
+
+if (existsSync(join(ROOT, ".env"))) process.loadEnvFile(join(ROOT, ".env"));
 
 const now = () => Math.floor(Date.now() / 1000);
 const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
@@ -167,6 +172,28 @@ function publish() {
   console.log(`Published ${head.size} notices with ${count} co-signatures.`);
 }
 
+/** Posts the published head to Solana, where everyone sees the same history. */
+async function checkpoint() {
+  const trust = readTrust();
+  const head = publishedHead();
+  if (!head) throw new Error("Nothing is published yet.");
+  if (!process.env.SOLANA_PRIVATE_KEY && !existsSync(join(flags.keys, "solana"))) {
+    write(join(flags.keys, "solana"), `${newTestWallet()}\n`, 0o600);
+    console.log(`Made a test wallet. Its private key is in ${join(flags.keys, "solana")} (ignored by git).`);
+  }
+  const payer = keypairFrom(privateKey("solana", "SOLANA_PRIVATE_KEY"));
+  const address = payer.publicKey.toBase58();
+  if (trust.solana && trust.solana !== address) throw new Error(`trust.json expects checkpoints from ${trust.solana}, not ${address}.`);
+
+  const connection = new Connection(process.env.SOLANA_RPC_URL || DEVNET_URL, "confirmed");
+  const signature = await postMemo(connection, payer, encodeCheckpoint(head, trust));
+  if (!trust.solana) {
+    write(TRUST_FILE, `${JSON.stringify({ ...trust, solana: address }, null, 2)}\n`);
+    console.log(`Added ${address} to trust.json, so devices now check the public record. Commit that change.`);
+  }
+  console.log(`Posted ${head.size} notices: https://explorer.solana.com/tx/${signature}?cluster=devnet`);
+}
+
 /** Everything on one machine, for development. One person holding every key adds no real protection. */
 async function dev() {
   if (!existsSync(join(flags.keys, "feed"))) keys();
@@ -185,6 +212,7 @@ const commands: Record<string, () => void | Promise<void>> = {
     cosign(flags.name);
   },
   publish,
+  checkpoint,
   dev,
 };
 

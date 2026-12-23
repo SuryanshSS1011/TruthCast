@@ -46,6 +46,8 @@ export const TrustSchema = z
     feed: hex(64),
     witnesses: z.record(z.string().max(40), hex(64)),
     quorum: z.number().int().positive(),
+    /** The Solana address that checkpoints are posted to. Without it, the public record is not checked. */
+    solana: z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/).optional(),
   })
   .strict()
   .refine((t) => t.quorum <= new Set(Object.values(t.witnesses)).size, "quorum is larger than the number of different witness keys")

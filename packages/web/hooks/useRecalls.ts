@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RecallDevice } from '@truthcast/recall/device';
+import { refreshDevice, solanaReader, type PublicRecord } from '@truthcast/recall/checkpoint';
+import { RecallDevice } from '@truthcast/recall/device';
 import { checkFact, clearHold, createFact, undoClear, type Fact, type FactStatus } from '@truthcast/recall/facts';
 import { PublisherRecords } from '@truthcast/recall/publisher';
-import { httpReader, syncDevice } from '@truthcast/recall/sync';
-import { FEED_URL, loadFacts, onFactsChanged, openDevice, readTrust, saveDevice, saveFacts } from '@/lib/recallStore';
+import { httpReader } from '@truthcast/recall/sync';
+import { FEED_URL, SOLANA_URL, loadFacts, onFactsChanged, openDevice, readTrust, saveDevice, saveFacts } from '@/lib/recallStore';
 
 const LOOKUP_BUDGET_MS = 300_000;
 const records = new PublisherRecords();
@@ -14,7 +15,7 @@ const now = () => Math.floor(Date.now() / 1000);
 export type FeedStatus =
   | { state: 'loading' }
   | { state: 'not-set-up' }
-  | { state: 'current' | 'out-of-date'; updatedAt: number; notices: number; problem?: string };
+  | { state: 'current' | 'out-of-date'; updatedAt: number; notices: number; record: PublicRecord['state']; problem?: string };
 
 export function useRecalls() {
   const [facts, setFacts] = useState<Fact[]>([]);
@@ -60,13 +61,21 @@ export function useRecalls() {
       setFeed({ state: 'not-set-up' });
       return;
     }
-    device.current ??= await openDevice(trust);
-    const result = await syncDevice(device.current, httpReader(FEED_URL), now());
-    if (result.ok) await saveDevice(trust, device.current.snapshot());
+    const { result, record, ...next } = await refreshDevice({
+      device: device.current ?? (await openDevice(trust)),
+      empty: () => new RecallDevice(trust),
+      trust,
+      readFeed: httpReader(FEED_URL),
+      readLedger: trust.solana ? solanaReader(SOLANA_URL, trust) : null,
+      now: now(),
+    });
+    device.current = next.device;
+    if (result.ok || device.current.conflict) await saveDevice(trust, device.current.snapshot());
     setFeed({
       state: device.current.isCurrent(now()) ? 'current' : 'out-of-date',
       updatedAt: device.current.updatedAt,
       notices: device.current.size,
+      record: record.state,
       ...(result.ok ? {} : { problem: result.reason }),
     });
     await check(readFacts());
