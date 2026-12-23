@@ -80,6 +80,8 @@ Run `checkpoint` after each `publish`. If `SOLANA_PRIVATE_KEY` is not set, the f
 
 A checkpoint holds the number of notices, a hash of the log, the time and the signatures. It counts only if the feed and two witnesses signed it, whoever posted it. So anyone who catches them signing two different histories can post the second one to the same address as proof.
 
+To see the check work, run `bash packages/recall/scripts/fork-test.sh` from the main folder after a checkpoint. It signs a false history with your own test keys, hands it to a pretend user, and shows that the public record exposes it. It posts nothing.
+
 ## Known limits
 
 - Crossref allows only a few lookups a second. The assistant's check answers within about 20 seconds, so with many held facts some first show as "on hold, not confirmed" and are confirmed in later checks.
