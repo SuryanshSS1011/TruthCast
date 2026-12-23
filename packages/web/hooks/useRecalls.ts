@@ -3,10 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecallDevice } from '@truthcast/recall/device';
 import { checkFact, clearHold, createFact, undoClear, type Fact, type FactStatus } from '@truthcast/recall/facts';
-import { fetchPublisherRecord } from '@truthcast/recall/publisher';
+import { PublisherRecords } from '@truthcast/recall/publisher';
 import { httpReader, syncDevice } from '@truthcast/recall/sync';
-import { FEED_URL, loadFacts, openDevice, readTrust, saveDevice, saveFacts } from '@/lib/recallStore';
+import { FEED_URL, loadFacts, onFactsChanged, openDevice, readTrust, saveDevice, saveFacts } from '@/lib/recallStore';
 
+const LOOKUP_BUDGET_MS = 300_000;
+const records = new PublisherRecords();
 const now = () => Math.floor(Date.now() / 1000);
 
 export type FeedStatus =
@@ -21,14 +23,38 @@ export function useRecalls() {
   const [storageError, setStorageError] = useState(false);
   const device = useRef<RecallDevice | null>(null);
 
+  /** The newest check of each fact, so a slow older answer cannot replace a newer one. */
+  const latest = useRef(new Map<string, number>());
+  const checks = useRef(0);
+
   const check = useCallback(async (list: Fact[]) => {
     const current = device.current;
-    if (!current) return;
-    const checked = await Promise.all(list.map((fact) => checkFact(fact, current, fetchPublisherRecord, now())));
-    setStatuses((before) => ({ ...before, ...Object.fromEntries(checked.map((s) => [s.fact.id, s])) }));
+    if (!current) return; // `refresh` checks everything once the feed is ready.
+    const run = ++checks.current;
+    list.forEach((fact) => latest.current.set(fact.id, run));
+    const show = (found: FactStatus[]) => {
+      const newest = found.filter((s) => latest.current.get(s.fact.id) === run);
+      setStatuses((before) => ({ ...before, ...Object.fromEntries(newest.map((s) => [s.fact.id, s])) }));
+    };
+    // Holds come straight from the feed. The publisher's record can confirm them later.
+    show(await Promise.all(list.map((fact) => checkFact(fact, current, records.cached, now()))));
+    const lookup = records.within(LOOKUP_BUDGET_MS);
+    await Promise.all(list.map(async (fact) => show([await checkFact(fact, current, lookup, now())])));
   }, []);
 
-  const refresh = useCallback(async (list: Fact[]) => {
+  /** Reads the saved list again, because another tab may have changed it. */
+  const readFacts = useCallback((): Fact[] => {
+    try {
+      const list = loadFacts();
+      setFacts(list);
+      return list;
+    } catch {
+      setStorageError(true); // Damaged data stays where it is; nothing is overwritten.
+      return [];
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
     const trust = readTrust();
     if (!trust) {
       setFeed({ state: 'not-set-up' });
@@ -43,27 +69,28 @@ export function useRecalls() {
       notices: device.current.size,
       ...(result.ok ? {} : { problem: result.reason }),
     });
-    await check(list);
-  }, [check]);
+    await check(readFacts());
+  }, [check, readFacts]);
 
   useEffect(() => {
-    let list: Fact[] = [];
-    try {
-      list = loadFacts();
-    } catch {
-      setStorageError(true); // Damaged data stays where it is; nothing is overwritten.
-    }
-    setFacts(list);
-    void refresh(list);
-  }, [refresh]);
+    readFacts();
+    void refresh();
+    return onFactsChanged(() => void check(readFacts()));
+  }, [check, readFacts, refresh]);
 
-  const store = (list: Fact[]) => {
-    saveFacts(list);
-    setFacts(list);
+  /** Returns false when nothing was saved. */
+  const change = (edit: (list: Fact[]) => Fact[]): boolean => {
+    try {
+      const list = edit(loadFacts());
+      saveFacts(list);
+      setFacts(list);
+      return true;
+    } catch {
+      return false;
+    }
   };
   const replace = (fact: Fact) => {
-    store(facts.map((f) => (f.id === fact.id ? fact : f)));
-    void check([fact]);
+    if (change((list) => list.map((f) => (f.id === fact.id ? fact : f)))) void check([fact]);
   };
 
   return {
@@ -71,13 +98,14 @@ export function useRecalls() {
     statuses,
     feed,
     storageError,
-    refresh: () => refresh(facts),
-    add: (text: string) => {
+    refresh,
+    add: (text: string): boolean => {
       const fact = createFact(text, now());
-      store([fact, ...facts]);
-      void check([fact]);
+      const saved = change((list) => [fact, ...list]);
+      if (saved) void check([fact]);
+      return saved;
     },
-    remove: (id: string) => store(facts.filter((f) => f.id !== id)),
+    remove: (id: string) => change((list) => list.filter((f) => f.id !== id)),
     clear: (status: FactStatus, note: string) => replace(clearHold(status, now(), note)),
     undo: (fact: Fact) => replace(undoClear(fact)),
   };

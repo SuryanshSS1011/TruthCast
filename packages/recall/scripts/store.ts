@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { DeviceStateSchema, RecallDevice } from "../src/device.js";
 import { FactListSchema, checkFact, type Fact, type FactStatus } from "../src/facts.js";
 import { TrustSchema } from "../src/log.js";
-import { fetchPublisherRecord } from "../src/publisher.js";
+import { PublisherRecords } from "../src/publisher.js";
 import { httpReader, syncDevice, type FeedReader } from "../src/sync.js";
 
 const HOME = process.env.TRUTHCAST_HOME ?? join(homedir(), ".truthcast");
@@ -46,11 +46,18 @@ const reader = (): FeedReader =>
 
 export type Report = { statuses: FactStatus[]; current: boolean; updatedAt: number; problem?: string };
 
-export async function checkAll(): Promise<Report> {
+const records = new PublisherRecords();
+
+/** False until the feed has keys, so nobody is told that a fact is watched when it is not. */
+export const isSetUp = () => TrustSchema.safeParse(JSON.parse(readFileSync(TRUST_FILE, "utf8"))).success;
+
+/** Holds never wait for the publisher's record: after `budgetMs`, they are reported unconfirmed. */
+export async function checkAll(budgetMs: number): Promise<Report> {
   const device = openDevice();
   const result = await syncDevice(device, reader(), now());
   if (result.ok) save("feed.json", device.snapshot());
-  const statuses = await Promise.all(loadFacts().map((fact) => checkFact(fact, device, fetchPublisherRecord, now())));
+  const lookup = records.within(budgetMs);
+  const statuses = await Promise.all(loadFacts().map((fact) => checkFact(fact, device, lookup, now())));
   return {
     statuses,
     current: device.isCurrent(now()),

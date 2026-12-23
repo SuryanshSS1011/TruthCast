@@ -43,7 +43,7 @@ test.describe("Recalls page", () => {
     await save(page, "Third finding with no source");
     const card = (text: string) => page.getByRole("listitem").filter({ hasText: text });
     await expect(card("First finding").getByText("Retracted", { exact: true })).toBeVisible();
-    await expect(card("Second finding").getByText("No notice", { exact: true })).toBeVisible();
+    await expect(card("Second finding").getByText("No retraction notice", { exact: true })).toBeVisible();
     await expect(card("Third finding").getByText("Not watched", { exact: true })).toBeVisible();
   });
 
@@ -68,7 +68,7 @@ test.describe("Recalls page", () => {
     await expect(page.getByText(/recall data is out of date/i)).toBeVisible();
     await save(page, "Finding https://doi.org/10.1000/sound");
     await expect(page.getByText("Not checked", { exact: true })).toBeVisible();
-    await expect(page.getByText("No notice", { exact: true })).toBeHidden();
+    await expect(page.getByText("No retraction notice", { exact: true })).toBeHidden();
   });
 
   test("does not accept a feed that was tampered with", async ({ page }) => {
@@ -76,5 +76,48 @@ test.describe("Recalls page", () => {
     await serve(page, { ...feed, notices: feed.notices.replace("wr ", "wi ") });
     await page.goto("/recalls");
     await expect(page.getByText(/recall data is out of date/i)).toBeVisible();
+  });
+
+  test("checks a fact that was saved while the feed was still loading", async ({ page }) => {
+    await serve(page);
+    const feed = buildFeed();
+    await page.route("**/feed/head.json", async (r) => {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      await r.fulfill({ json: feed.head });
+    });
+    await page.goto("/recalls");
+    await save(page, `Early finding [${HELD}](https://doi.org/${HELD})`);
+    await expect(page.getByText("On hold", { exact: true })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("keeps facts saved in two tabs", async ({ page, context }) => {
+    const other = await context.newPage();
+    for (const tab of [page, other]) {
+      await serve(tab);
+      await tab.goto("/recalls");
+      await expect(tab.getByText(/up to date as of/i)).toBeVisible();
+    }
+    await save(page, `First https://doi.org/${HELD}`);
+    await expect(other.getByRole("listitem")).toHaveCount(1); // The other tab notices.
+    await save(other, "Second https://doi.org/10.1000/sound");
+    await page.reload();
+    await expect(page.getByRole("listitem")).toHaveCount(2);
+  });
+
+  test("shows holds at once when the publisher's record refuses to answer", async ({ page }) => {
+    await serve(page);
+    await page.route("https://api.crossref.org/works/**", (r) => r.fulfill({ status: 429 }));
+    await page.goto("/recalls");
+    await expect(page.getByText(/up to date as of/i)).toBeVisible();
+    await save(page, `First https://doi.org/${HELD}`);
+    await save(page, `Second https://doi.org/${BOTH}`);
+    await expect(page.getByText("On hold", { exact: true })).toHaveCount(2, { timeout: 4000 });
+  });
+
+  test("saves a fact with more than 50 papers", async ({ page }) => {
+    await serve(page);
+    await page.goto("/recalls");
+    await save(page, Array.from({ length: 51 }, (_, i) => `10.1000/q${i}`).join(" "));
+    await expect(page.getByRole("listitem")).toHaveCount(1);
   });
 });

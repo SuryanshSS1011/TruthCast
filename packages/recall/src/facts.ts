@@ -5,13 +5,13 @@
 
 import { z } from "zod";
 import { assess, type Assessment, type LiveRecord, type RecallDevice } from "./device.js";
-import { extractDois } from "./doi.js";
+import { doiMentions, extractDois } from "./doi.js";
 
 export const FactSchema = z
   .object({
     id: z.string().min(1).max(64),
     text: z.string().min(1).max(5000),
-    dois: z.array(z.string().max(500)).max(50),
+    dois: z.array(z.string().max(5000)).max(500),
     savedAt: z.number().int().nonnegative(),
     /** Per DOI: the exact evidence a person looked at when they cleared the hold. */
     cleared: z.record(
@@ -39,13 +39,27 @@ const SEVERITY = { "not-watched": 0, unknown: 1, clear: 1, "cleared-by-person": 
 
 export type LiveLookup = (doi: string) => Promise<LiveRecord>;
 
+/** The papers behind a fact. A reading of a DOI that has a notice wins over the likeliest one. */
+function papersBehind(fact: Fact, device: RecallDevice): string[] {
+  const mentions = doiMentions(fact.text);
+  const listed = fact.dois.filter((doi) => !mentions.some((readings) => readings.includes(doi))).map((doi) => [doi]);
+  return [
+    ...new Set(
+      [...mentions, ...listed].map((readings) => readings.find((doi) => Object.keys(device.wordsFor(doi)).length) ?? readings[0]!),
+    ),
+  ];
+}
+
+/** Clearing a confirmed hold also covers the same notices while the live record is unreachable. */
+const covers = (cleared: string | undefined, evidence: string) => cleared === evidence || cleared === `${evidence}+confirmed`;
+
 /** Looks up a live record only for papers that already have a notice. */
 export async function checkFact(fact: Fact, device: RecallDevice, lookup: LiveLookup, now: number): Promise<FactStatus> {
   const papers = await Promise.all(
-    fact.dois.map(async (doi): Promise<PaperStatus> => {
+    papersBehind(fact, device).map(async (doi): Promise<PaperStatus> => {
       const words = device.wordsFor(doi);
       const assessment: Assessment = Object.keys(words).length ? assess(words, await lookup(doi)) : { status: "clear" };
-      const clearedByPerson = assessment.status !== "clear" && fact.cleared[doi]?.evidence === assessment.evidence;
+      const clearedByPerson = assessment.status !== "clear" && covers(fact.cleared[doi]?.evidence, assessment.evidence);
       return { doi, assessment, clearedByPerson };
     }),
   );
@@ -88,6 +102,6 @@ export function assistantLine(state: FactStatus["state"]): string {
     case "unknown":
       return "Not checked. The recall data is out of date, so this fact's status is unknown.";
     case "clear":
-      return "No notice found.";
+      return "No retraction notice found. Corrections and expressions of concern are not covered.";
   }
 }

@@ -16,7 +16,7 @@ function FeedAlert({ feed }: { feed: FeedStatus }) {
   if (feed.state === 'out-of-date') {
     return (
       <Alert severity="error">
-        Recall data is out of date{day ? ` (last good update: ${day})` : ''}. “No notice” may be wrong until it updates.
+        Recall data is out of date{day ? ` (last good update: ${day})` : ''}. “No retraction notice” may be wrong until it updates.
       </Alert>
     );
   }
@@ -31,6 +31,7 @@ function FeedAlert({ feed }: { feed: FeedStatus }) {
 export default function RecallsPage() {
   const { facts, statuses, feed, storageError, refresh, add, remove, clear, undo } = useRecalls();
   const [text, setText] = useState('');
+  const [notSaved, setNotSaved] = useState(false);
 
   return (
     <Box sx={{ minHeight: '100vh', backgroundColor: COLORS.bg.base }}>
@@ -54,8 +55,9 @@ export default function RecallsPage() {
             onSubmit={(e: React.FormEvent) => {
               e.preventDefault();
               if (!text.trim()) return;
-              add(text);
-              setText('');
+              const saved = add(text);
+              setNotSaved(!saved);
+              if (saved) setText('');
             }}
             sx={{ my: 4, display: 'grid', gap: 1.5 }}
           >
@@ -68,6 +70,7 @@ export default function RecallsPage() {
               onChange={(e) => setText(e.target.value)}
               inputProps={{ maxLength: 5000 }}
             />
+            {notSaved && <Alert severity="error">This fact was not saved. The browser’s storage may be full or blocked.</Alert>}
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Button type="submit" variant="contained" disabled={!text.trim()}>Save fact</Button>
               <Button onClick={() => void refresh()}>Check again</Button>

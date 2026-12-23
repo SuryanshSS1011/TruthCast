@@ -26,33 +26,69 @@ export function publisherSaysRetracted(work: CrossrefWork): boolean {
   });
 }
 
-// Crossref refuses bursts, and a refused lookup leaves a hold unconfirmed. So papers are
-// looked up one at a time with a short gap, and a refusal is retried with longer waits.
+// Crossref refuses bursts, so papers are looked up one at a time with a short gap. Answers
+// are kept for an hour, so a long list is finished over a few checks.
 const GAP_MS = 250;
 const RETRY_WAITS_MS = [2_000, 5_000, 10_000];
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-let queue: Promise<unknown> = Promise.resolve();
+const KEEP_MS = 3_600_000;
+const REST_AFTER_REFUSAL_MS = 30_000;
 
-async function lookUp(doi: string, fetcher: typeof fetch, wait: typeof pause): Promise<LiveRecord> {
-  const url = `https://api.crossref.org/works/${encodeURIComponent(doi)}`;
-  const get = () => fetcher(url, { signal: AbortSignal.timeout(15_000) });
-  try {
-    let response = await get();
-    for (const ms of RETRY_WAITS_MS) {
-      if (response.status !== 429) break;
-      await wait(ms);
-      response = await get();
-    }
-    if (!response.ok) return null;
-    const body = (await response.json()) as { message?: CrossrefWork };
-    return body.message ? { retracted: publisherSaysRetracted(body.message) } : null;
-  } catch {
-    return null;
+type Options = { fetcher?: typeof fetch; wait?: (ms: number) => Promise<void>; clock?: () => number };
+
+/** One queue shared by every check in this page or process. */
+export class PublisherRecords {
+  private known = new Map<string, { record: { retracted: boolean }; at: number }>();
+  private queue: Promise<unknown> = Promise.resolve();
+  private restUntil = 0;
+  private fetcher: typeof fetch;
+  private wait: (ms: number) => Promise<void>;
+  private clock: () => number;
+
+  constructor({ fetcher, wait, clock }: Options = {}) {
+    this.fetcher = fetcher ?? ((...args) => fetch(...args));
+    this.wait = wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    this.clock = clock ?? Date.now;
   }
-}
 
-export function fetchPublisherRecord(doi: string, fetcher: typeof fetch = fetch, wait = pause): Promise<LiveRecord> {
-  const result = queue.then(() => lookUp(doi, fetcher, wait));
-  queue = result.then(() => wait(GAP_MS));
-  return result;
+  /** What is already known, without asking anyone. */
+  cached = async (doi: string): Promise<LiveRecord> => {
+    const known = this.known.get(doi);
+    return known && this.clock() - known.at < KEEP_MS ? known.record : null;
+  };
+
+  /** A lookup that gives up, with null, once this much time has passed for the whole list. */
+  within(budgetMs: number): (doi: string) => Promise<LiveRecord> {
+    const deadline = this.clock() + budgetMs;
+    return (doi) => {
+      const result = this.queue.then(async () => (await this.cached(doi)) ?? this.ask(doi, deadline));
+      this.queue = result;
+      return result;
+    };
+  }
+
+  private async ask(doi: string, deadline: number): Promise<LiveRecord> {
+    const left = () => deadline - this.clock();
+    if (left() <= 0 || this.clock() < this.restUntil) return null;
+    const url = `https://api.crossref.org/works/${encodeURIComponent(doi)}`;
+    const get = () => this.fetcher(url, { signal: AbortSignal.timeout(Math.max(1, Math.min(15_000, left()))) });
+    try {
+      let response = await get();
+      for (const ms of RETRY_WAITS_MS) {
+        if (response.status !== 429 || ms >= left()) break;
+        await this.wait(ms);
+        response = await get();
+      }
+      if (response.status === 429) this.restUntil = this.clock() + REST_AFTER_REFUSAL_MS;
+      if (!response.ok) return null;
+      const body = (await response.json()) as { message?: CrossrefWork };
+      if (!body.message) return null;
+      const record = { retracted: publisherSaysRetracted(body.message) };
+      this.known.set(doi, { record, at: this.clock() });
+      return record;
+    } catch {
+      return null;
+    } finally {
+      await this.wait(GAP_MS);
+    }
+  }
 }

@@ -128,9 +128,8 @@ export function assess(words: Partial<Record<NoticeSource, SourceWord>>, live: L
   const watch = logged("retraction-watch");
   if (!publisher && !watch && !logged("publisher")) return { status: "clear" };
 
-  const seq = Math.max(-1, ...Object.values(words).map((w) => w.seq));
-  // An unreachable record is not new evidence, so it must not undo a person's decision.
-  const evidence = `${seq}`;
+  // Names what each source says and when, not where it is in the log, so a repeat is not new evidence.
+  const evidence = Object.entries(words).map(([source, w]) => `${source[0]}:${w.kind}:${w.date}`).sort().join(" ");
   if (publisher && watch) return { status: "confirmed", reason: "both sources", evidence: `${evidence}+confirmed` };
   if (live === null) return { status: "on-hold", reason: "publisher record not checked yet", evidence };
   const reversed = Object.values(words).some((w) => w.kind === "reinstatement");
