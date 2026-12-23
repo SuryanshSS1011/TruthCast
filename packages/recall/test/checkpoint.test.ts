@@ -27,7 +27,7 @@ const refresh = (device: RecallDevice, readFeed: FeedReader, memos: string[] | n
     readFeed,
     readLedger: async () => {
       if (!memos) throw new Error("blocked");
-      return memos;
+      return { memos, complete: true };
     },
     now,
   });
@@ -104,7 +104,7 @@ test("a server that lies or fails can remove the extra check, but not cause a fa
 test("says when the public record has stopped", () => {
   const device = new RecallDevice(keys.trust);
   device.update(published(honest, START + 10 * DAY), honest, START + 10 * DAY);
-  assert.equal(comparePublicRecord(device, [memo(published(honest))], keys.trust).state, "overdue");
+  assert.equal(comparePublicRecord(device, { memos: [memo(published(honest))], complete: true }, keys.trust).state, "overdue");
 });
 
 /** An address whose history is served in pages, newest first, as Solana does. */
@@ -118,22 +118,46 @@ const solana = (memos: string[]) => {
 };
 const trust = { ...keys.trust, solana: "11111111111111111111111111111112" };
 
+const good = memo(published(honest));
+const junk = (n: number) => Array.from({ length: n }, (_, i) => (i % 20 ? `truthcast-recall/v1 ${i}` : good.replace(" 3 ", ` ${i + 4} `)));
+const compare = (readFeed: FeedReader, posts: string[], now = START, device = new RecallDevice(keys.trust)) =>
+  refreshDevice({ device, empty: () => new RecallDevice(keys.trust), trust, readFeed, readLedger: solanaReader("http://x", trust, solana(posts)), now });
+
 test("junk posted to the address does not hide the real checkpoint", async () => {
-  const good = memo(published(honest));
-  const junk = (n: number) => Array.from({ length: n }, (_, i) => (i % 2 ? `truthcast-recall/v1 ${i}` : good.replace(" 3 ", ` ${i + 4} `)));
   for (const n of [0, 100, 999, 1000, 4500]) {
-    const memos = await solanaReader("http://x", trust, solana([...junk(n), good, "older"]))();
-    assert.equal((await refresh(new RecallDevice(keys.trust), feed(forked), memos)).record.state, "conflict", `${n} junk memos`);
+    assert.equal((await compare(feed(forked), [...junk(n), good, "older"])).record.state, "conflict", `${n} junk posts`);
   }
-  const flooded = await solanaReader("http://x", trust, solana([...junk(5000), good]))();
-  assert.equal((await refresh(new RecallDevice(keys.trust), feed(forked), flooded)).record.state, "none"); // Shown as a warning.
+  assert.equal((await compare(feed(forked), [...junk(5000), good])).record.state, "flooded"); // Shown as a warning.
+});
+
+test("a short copy posted in front of junk is caught, by those shown it and by everyone else", async () => {
+  const later = START + DAY;
+  const short = honest.slice(0, 1);
+  for (const n of [0, 900, 1000, 4000]) {
+    const posts = [memo(published(short, later)), ...junk(n), good];
+    assert.equal((await compare(feed(short, later), posts, later)).record.state, "conflict", `shown the short copy, ${n} junk posts`);
+    assert.equal((await compare(feed(honest, later), posts, later)).record.state, "conflict", `shown the honest copy, ${n} junk posts`);
+  }
+  const buried = [memo(published(short, later)), ...junk(5000), good];
+  assert.equal((await compare(feed(short, later), buried, later)).record.state, "flooded");
+
+  // A device that saw the real checkpoint before it was buried still knows.
+  const { device, record } = await compare(feed(honest), [good]);
+  assert.equal(record.state, "matches");
+  const reopened = new RecallDevice(keys.trust, device.snapshot());
+  assert.equal((await compare(feed(honest, later), buried, later, reopened)).record.state, "conflict");
+});
+
+test("two public checkpoints that contradict each other are a conflict even for a device behind both", async () => {
+  const behind = feed(honest.slice(0, 1), START - DAY);
+  const { record } = await compare(behind, [good, memo(published(forked))]);
+  assert.equal(record.state, "conflict");
 });
 
 test("reads memos from Solana and refuses failed answers", async () => {
   const answer = (body: unknown, status = 200) => (async () => Response.json(body, { status })) as unknown as typeof fetch;
-  const good = memo(published(honest));
   const result = [{ memo: good, err: null }, { memo: null, err: null }, { memo: memo(published(forked)), err: { failed: true } }];
-  assert.deepEqual(await solanaReader("http://x", trust, answer({ result }))(), [good]);
+  assert.deepEqual(await solanaReader("http://x", trust, answer({ result }))(), { memos: [good], complete: true });
   await assert.rejects(solanaReader("http://x", trust, answer({ error: { code: 1 } }))());
   await assert.rejects(solanaReader("http://x", trust, answer({}, 429))());
 });

@@ -35,6 +35,9 @@ export type UpdateResult =
 
 export type SourceWord = { kind: Notice["kind"]; seq: number; date: string };
 
+const CheckpointSchema = z.object({ size: z.number().int().nonnegative(), root: z.string(), time: z.number().int().nonnegative() });
+export type Checkpoint = z.infer<typeof CheckpointSchema>;
+
 export const DeviceStateSchema = z.object({
   size: z.number().int().nonnegative(),
   root: z.string(),
@@ -42,6 +45,8 @@ export const DeviceStateSchema = z.object({
   notices: z.array(NoticeSchema),
   /** This copy contradicts the public record. */
   conflict: z.boolean().default(false),
+  /** The largest checkpoint found so far in the public record. */
+  seen: CheckpointSchema.optional(),
 });
 export type DeviceState = z.infer<typeof DeviceStateSchema>;
 
@@ -78,6 +83,13 @@ export class RecallDevice {
   }
   set conflict(value: boolean) {
     this.state.conflict = value;
+  }
+
+  get seen() {
+    return this.state.seen;
+  }
+  set seen(value: Checkpoint | undefined) {
+    this.state.seen = value;
   }
 
   /** The log's root as it was at each of these sizes. */

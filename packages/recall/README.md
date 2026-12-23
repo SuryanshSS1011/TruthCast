@@ -87,7 +87,7 @@ A checkpoint holds the number of notices, a hash of the log, the time and the si
 - Two stolen witness keys plus the feed key can cause false holds. They can hide a notice only from everyone at once, because hiding it from one person no longer matches Solana. They cannot confirm a false recall.
 - There is no way yet to replace a stolen key other than releasing a new `trust.json`.
 - The Solana check relies on one server to read the public record. That server can leave checkpoints out, which removes the extra check, but it cannot fake one. The page says when the record could not be checked, is missing or has stopped.
-- Someone could flood the address with junk. Devices read back through 5,000 posts to find a signed checkpoint, and warn when they find none. Posting a checkpoint daily makes flooding harder to keep up.
+- Someone could flood the address with junk. Devices read up to 5,000 posts, compare every signed checkpoint they find with each other and with their own copy, and warn when there was more to read or nothing signed.
 - The test network can be reset, which erases old checkpoints. A permanent record would need Solana's main network, which costs money.
 - Publisher reversals are only looked for when Retraction Watch reports one.
 

@@ -6,7 +6,7 @@
 // different histories can post the second one to the same address as proof.
 
 import { HeadSchema, countCosignatures, signatureIsValid, type Head, type Trust } from "./log.js";
-import { MAX_AGE_SECONDS, type RecallDevice } from "./device.js";
+import { MAX_AGE_SECONDS, type Checkpoint, type RecallDevice } from "./device.js";
 import { syncDevice, type FeedReader, type SyncResult } from "./sync.js";
 
 const TAG = "truthcast-recall/v1";
@@ -49,19 +49,26 @@ export function readCheckpoint(memo: string, trust: Trust): Head | null {
   }
 }
 
-/** Newest first. Throws when the public record could not be read. */
-export type LedgerReader = () => Promise<string[]>;
+export type Ledger = {
+  memos: string[];
+  /** False when there was more than could be read, so something may be hidden further back. */
+  complete: boolean;
+};
+/** Throws when the public record could not be read. */
+export type LedgerReader = () => Promise<Ledger>;
 
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 5;
 
 /**
  * Asks for the address's recent history, the same question for every user. Anyone can post
- * junk to the address, so this reads further back until it finds a signed checkpoint.
+ * junk to the address, so this always reads to the start of the history or to its limit:
+ * stopping at the first signed checkpoint would let junk hide the ones behind it.
  */
 export const solanaReader =
   (rpcUrl: string, trust: Trust, fetcher: typeof fetch = fetch): LedgerReader =>
   async () => {
+    const signed = new Set<string>();
     let before: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const response = await fetcher(rpcUrl, {
@@ -78,30 +85,46 @@ export const solanaReader =
       if (!response.ok) throw new Error(`Solana answered ${response.status}`);
       const body = (await response.json()) as { result?: { signature: string; memo: string | null; err: unknown }[] };
       if (!Array.isArray(body.result)) throw new Error("Solana gave no result");
-      const memos = new Set(body.result.flatMap((entry) => (entry.memo && !entry.err ? [entry.memo] : [])));
-      const signed = [...memos].filter((memo) => readCheckpoint(memo, trust));
-      if (signed.length > 0 || body.result.length < PAGE_SIZE) return signed;
+      for (const { memo, err } of body.result) {
+        if (memo && !err && !signed.has(memo) && readCheckpoint(memo, trust)) signed.add(memo);
+      }
+      if (body.result.length < PAGE_SIZE) return { memos: [...signed], complete: true };
       before = body.result.at(-1)!.signature;
     }
-    return [];
+    return { memos: [...signed], complete: false };
   };
 
 export type PublicRecord =
   | { state: "not-set-up" | "unreachable" }
   /** The address is known, but no signed checkpoint was found. That is unusual, so people are warned. */
   | { state: "none" }
+  /** There were too many posts to read them all, so a conflict may be hidden. People are warned. */
+  | { state: "flooded" }
   /** "overdue" means it matches, but the feed has not posted a checkpoint for too long. */
   | { state: "matches" | "overdue"; time: number }
   | { state: "conflict" };
 
-export function comparePublicRecord(device: RecallDevice, memos: readonly string[], trust: Trust): PublicRecord {
-  const checkpoints = [...new Set(memos)].map((memo) => readCheckpoint(memo, trust)).filter((c): c is Head => c !== null);
+export function comparePublicRecord(device: RecallDevice, ledger: Ledger, trust: Trust): PublicRecord {
+  const checkpoints: Checkpoint[] = [...new Set(ledger.memos)].flatMap((memo) => readCheckpoint(memo, trust) ?? []);
+
+  // What this device saw before still counts, even if it can no longer be found.
+  if (device.seen) checkpoints.push(device.seen);
+
+  // The log only grows, so a later checkpoint can never be smaller than an earlier one.
+  const inOrder = [...checkpoints].sort((a, b) => a.time - b.time || a.size - b.size);
+  if (inOrder.some((c, i) => i > 0 && c.size < inOrder[i - 1]!.size)) return { state: "conflict" };
+  const rootAt = new Map(checkpoints.map((c) => [c.size, c.root]));
+  if (checkpoints.some((c) => rootAt.get(c.size) !== c.root)) return { state: "conflict" };
 
   const comparable = checkpoints.filter((c) => c.size <= device.size);
   const roots = device.rootsAt(comparable.map((c) => c.size));
   if (comparable.some((c) => roots.get(c.size) !== c.root)) return { state: "conflict" };
-  // The log only grows, so a bigger one from before this copy means notices were held back here.
+  // A bigger one from before this copy means notices were held back here.
   if (checkpoints.some((c) => c.size > device.size && c.time <= device.updatedAt)) return { state: "conflict" };
+
+  const largest = inOrder.at(-1);
+  if (largest) device.seen = { size: largest.size, root: largest.root, time: largest.time };
+  if (!ledger.complete) return { state: "flooded" };
   if (comparable.length === 0) return { state: "none" };
 
   const time = Math.max(...comparable.map((c) => c.time));
@@ -128,6 +151,7 @@ export async function refreshDevice(input: {
     const fresh = input.empty();
     result = await syncDevice(fresh, readFeed, now);
     if (result.ok) {
+      fresh.seen = device.seen;
       fresh.conflict = true; // Until the comparison below says otherwise.
       device = fresh;
     }
@@ -144,6 +168,6 @@ export async function refreshDevice(input: {
     return { device, result, record: { state: device.conflict ? "conflict" : "unreachable" } };
   }
   if (record.state === "conflict") device.conflict = true;
-  else if (record.state !== "none") device.conflict = false;
+  else if (record.state === "matches" || record.state === "overdue") device.conflict = false;
   return { device, result, record: device.conflict ? { state: "conflict" } : record };
 }

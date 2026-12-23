@@ -85,6 +85,7 @@ const RECORD_NOTE: Record<PublicRecord["state"], string> = {
   matches: " It matches the public record on Solana.",
   overdue: " It matches the public record on Solana, but that record has not been updated lately.",
   none: " WARNING: no signed checkpoint was found on Solana, so this copy could not be compared. Someone may be hiding the public record.",
+  flooded: " WARNING: There are too many posts on the Solana address to read them all, so a conflict could be hidden.",
   unreachable: " The public record on Solana could not be checked.",
   conflict: "",
 };
