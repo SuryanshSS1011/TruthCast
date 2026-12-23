@@ -30,6 +30,12 @@ TruthCast is a fully autonomous, multi-agent fact-checking pipeline that:
 
 ---
 
+## Recall network (new)
+
+Save a fact with the paper it came from. If the paper is retracted, TruthCast puts the fact on hold for you and for your AI assistant. See [packages/recall](packages/recall/README.md) for how it works and how to run it. No API keys are needed.
+
+---
+
 ## Architecture
 
 ```
