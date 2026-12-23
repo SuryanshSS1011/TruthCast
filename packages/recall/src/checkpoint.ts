@@ -102,6 +102,8 @@ export type PublicRecord =
   | { state: "flooded" }
   /** "overdue" means it matches, but the feed has not posted a checkpoint for too long. */
   | { state: "matches" | "overdue"; time: number }
+  /** Solana shows a later, longer log than this copy, so this copy lacks notices. People are warned. */
+  | { state: "behind" }
   | { state: "conflict" };
 
 export function comparePublicRecord(device: RecallDevice, ledger: Ledger, trust: Trust): PublicRecord {
@@ -125,6 +127,8 @@ export function comparePublicRecord(device: RecallDevice, ledger: Ledger, trust:
   const largest = inOrder.at(-1);
   if (largest) device.seen = { size: largest.size, root: largest.root, time: largest.time };
   if (!ledger.complete) return { state: "flooded" };
+  // Usually just a slow download, but also what someone whose updates are held back would see.
+  if (largest && largest.size > device.size) return { state: "behind" };
   if (comparable.length === 0) return { state: "none" };
 
   const time = Math.max(...comparable.map((c) => c.time));

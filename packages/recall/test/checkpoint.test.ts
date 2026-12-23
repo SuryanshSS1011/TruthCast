@@ -69,9 +69,37 @@ test("notices a shorter history that is dated after the public one", async () =>
   const shorter = honest.slice(0, 1);
   const { record } = await refresh(new RecallDevice(keys.trust), feed(shorter, START), [memo(published(honest, START - 60))]);
   assert.equal(record.state, "conflict");
-  // A device that is only a little behind is fine.
+  // A device that is only a little behind is warned, not alarmed.
   const behind = await refresh(new RecallDevice(keys.trust), feed(shorter, START - 60), [memo(published(honest)), memo(published(shorter, START - 60))]);
-  assert.equal(behind.record.state, "matches");
+  assert.equal(behind.record.state, "behind");
+});
+
+test("says when Solana already shows a newer update, until this copy has it", async () => {
+  const later = START + DAY;
+  const newer = memo(published([...honest, entry(3, "10.1000/new")], later));
+  const old = await refresh(new RecallDevice(keys.trust), feed(honest), [good, newer], later);
+  assert.equal(old.record.state, "behind");
+  assert.equal(await stateOf(old.device, HIDDEN, later), "confirmed"); // Holds keep working.
+
+  // A false copy dated just before the newer update used to read "matches".
+  const early = memo(published(honest.slice(0, 1), START - DAY));
+  assert.equal((await refresh(new RecallDevice(keys.trust), feed(forked), [early, newer], later)).record.state, "behind");
+  // It stays known when the newer checkpoint can no longer be found.
+  const reopened = new RecallDevice(keys.trust, old.device.snapshot());
+  assert.equal((await refresh(reopened, feed(honest), [good], later)).record.state, "behind");
+
+  const caughtUp = await refresh(reopened, feed([...honest, entry(3, "10.1000/new")], later), [good, newer], later);
+  assert.equal(caughtUp.record.state, "matches");
+  // A later checkpoint of the same log holds nothing new.
+  assert.equal((await refresh(new RecallDevice(keys.trust), feed(honest), [good, memo(published(honest, later))], later)).record.state, "matches");
+});
+
+test("a copy that is behind does not end a known conflict", async () => {
+  const later = START + DAY;
+  const newer = memo(published([...honest, entry(3, "10.1000/new")], later));
+  const first = await refresh(new RecallDevice(keys.trust), feed(forked), [good]);
+  assert.equal(first.record.state, "conflict");
+  assert.equal((await refresh(first.device, feed(honest), [newer], later)).record.state, "conflict");
 });
 
 test("a posted second history is proof for everyone, also those shown the honest one", async () => {
