@@ -11,8 +11,9 @@ const now = () => Math.floor(Date.now() / 1000);
 const LABEL = {
   confirmed: "RETRACTED (two sources)",
   "on-hold": "ON HOLD",
+  questioned: "CONCERN RAISED by the journal (not retracted)",
   "cleared-by-person": "kept by you",
-  clear: "no retraction notice",
+  clear: "no notice",
   unknown: "NOT CHECKED (recall data is out of date)",
   "not-watched": "not watched (no DOI)",
 } as const;
@@ -43,13 +44,13 @@ const commands: Record<string, () => Promise<void> | void> = {
   async clear() {
     const { id } = findFact(rest[0]);
     const status = (await checkAll(BUDGET_MS)).statuses.find((s) => s.fact.id === id)!;
-    if (status.state !== "on-hold" && status.state !== "confirmed") throw new Error("This fact has no hold to clear.");
+    if (!["questioned", "on-hold", "confirmed"].includes(status.state)) throw new Error("This fact has nothing to clear.");
     replace(clearHold(status, now(), rest.slice(1).join(" ")));
-    console.log("Hold cleared. It comes back if a source says something new. Use `undo` to put it back now.");
+    console.log("Cleared. It comes back if a source says something new. Use `undo` to put it back now.");
   },
   undo() {
     replace(undoClear(findFact(rest[0])));
-    console.log("Your decision was removed. Any hold applies again.");
+    console.log("Your decision was removed. Any notice applies again.");
   },
 };
 

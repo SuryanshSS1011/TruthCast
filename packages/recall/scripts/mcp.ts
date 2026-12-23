@@ -14,7 +14,7 @@ const reply = (text: string) => ({ content: [{ type: "text" as const, text }] })
 
 server.tool(
   "save_fact",
-  "Save a fact so it can be recalled if the research behind it is retracted. Include the DOI or doi.org link of each paper in the text; facts without one cannot be watched.",
+  "Save a fact so it can be recalled if the research behind it is retracted or questioned by its journal. Include the DOI or doi.org link of each paper in the text; facts without one cannot be watched.",
   { text: z.string().min(1).max(5000) },
   async ({ text }) => {
     const fact = createFact(text, Math.floor(Date.now() / 1000));

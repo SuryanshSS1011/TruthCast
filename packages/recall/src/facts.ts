@@ -31,11 +31,11 @@ export type PaperStatus = { doi: string; assessment: Assessment; clearedByPerson
 export type FactStatus = {
   fact: Fact;
   /** "unknown" means no notice was found, but the recall data is too old to rely on that. */
-  state: "not-watched" | "unknown" | "clear" | "on-hold" | "confirmed" | "cleared-by-person";
+  state: "not-watched" | "unknown" | "clear" | "questioned" | "on-hold" | "confirmed" | "cleared-by-person";
   papers: PaperStatus[];
 };
 
-const SEVERITY = { "not-watched": 0, unknown: 1, clear: 1, "cleared-by-person": 2, "on-hold": 3, confirmed: 4 } as const;
+const SEVERITY = { "not-watched": 0, unknown: 1, clear: 1, "cleared-by-person": 2, questioned: 3, "on-hold": 4, confirmed: 5 } as const;
 
 export type LiveLookup = (doi: string) => Promise<LiveRecord>;
 
@@ -95,6 +95,8 @@ export function assistantLine(state: FactStatus["state"]): string {
       return "ON HOLD. Two sources list a paper behind this fact as retracted. Tell the user, and do not rely on this fact.";
     case "on-hold":
       return "ON HOLD, not confirmed. One source questions a paper behind this fact, or the sources disagree. Keep the fact, say it is under review, and add no replacement fact.";
+    case "questioned":
+      return "CAUTION. A journal has raised a concern about a paper behind this fact. The paper is not retracted. Keep the fact, and mention the concern whenever you use it.";
     case "cleared-by-person":
       return "The user reviewed a notice about this fact and chose to keep it. Mention the notice if the fact matters to the answer.";
     case "not-watched":
@@ -102,6 +104,6 @@ export function assistantLine(state: FactStatus["state"]): string {
     case "unknown":
       return "Not checked. The recall data is out of date, so this fact's status is unknown.";
     case "clear":
-      return "No retraction notice found. Corrections and expressions of concern are not covered.";
+      return "No retraction or concern notice found. Corrections are not covered.";
   }
 }

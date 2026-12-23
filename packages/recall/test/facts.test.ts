@@ -69,7 +69,7 @@ test("only papers with a notice are looked up, and facts without a DOI are not c
 });
 
 test("assistant wording never contains anything from a notice or a fact", () => {
-  for (const state of ["confirmed", "on-hold", "cleared-by-person", "not-watched", "unknown", "clear"] as const) {
+  for (const state of ["confirmed", "on-hold", "questioned", "cleared-by-person", "not-watched", "unknown", "clear"] as const) {
     assert.doesNotMatch(assistantLine(state), /10\.\d{4}|http|[0-9a-f]{16}/);
   }
 });
@@ -191,4 +191,23 @@ test("never says a fact is clear when the recall data is missing or old", async 
   say("publisher", "retraction");
   assert.equal((await checkFact(fact, device, says(false), START)).state, "clear");
   assert.equal((await checkFact(fact, device, says(false), START + 30 * 86_400)).state, "unknown");
+});
+
+test("a journal's concern is a caution, and becomes a hold when the paper is retracted", async () => {
+  const { device, say } = feed();
+  const fact = createFact(`doi:${DOI}`, START, "f5");
+  say("publisher", "concern");
+  for (const lookup of [says(false), async () => null]) assert.equal((await checkFact(fact, device, lookup, START)).state, "questioned");
+  // The live record can be ahead of the feed.
+  assert.equal((await checkFact(fact, device, says(true), START)).state, "on-hold");
+
+  const cleared = clearHold(await checkFact(fact, device, says(false), START), START);
+  assert.equal((await checkFact(cleared, device, says(false), START)).state, "cleared-by-person");
+  say("retraction-watch", "retraction");
+  assert.equal((await checkFact(cleared, device, says(false), START)).state, "on-hold"); // Clearing a caution does not cover a retraction.
+  assert.equal((await checkFact(cleared, device, says(true), START)).state, "confirmed");
+
+  say("retraction-watch", "reinstatement");
+  say("publisher", "reinstatement");
+  assert.equal((await checkFact(fact, device, says(false), START)).state, "clear");
 });

@@ -6,12 +6,13 @@ import { FEED_KEY, TEST_TRUST, WITNESS_KEYS } from "../recallKeys";
 
 const HELD = "10.1000/held";
 const BOTH = "10.1000/both";
+const QUESTIONED = "10.1000/questioned";
 
-function buildFeed(ageDays = 0, kept = 3) {
+function buildFeed(ageDays = 0, kept = 4) {
   const entry = (seq: number, source: Notice["source"], doi: string): Notice => ({
-    seq, source, kind: "retraction", id: fingerprint(doi), date: "2026-12-01",
+    seq, source, kind: doi === QUESTIONED ? "concern" : "retraction", id: fingerprint(doi), date: "2026-12-01",
   });
-  const log = [entry(0, "retraction-watch", HELD), entry(1, "publisher", BOTH), entry(2, "retraction-watch", BOTH)].slice(0, kept);
+  const log = [entry(0, "retraction-watch", HELD), entry(1, "publisher", BOTH), entry(2, "retraction-watch", BOTH), entry(3, "publisher", QUESTIONED)].slice(0, kept);
   const time = Math.floor(Date.now() / 1000) - ageDays * 86_400;
   const head = createHead(log.length, extendRoot(EMPTY_ROOT, log), time, FEED_KEY);
   head.cosignatures = { a: signHead(head, WITNESS_KEYS.a), b: signHead(head, WITNESS_KEYS.b) };
@@ -47,7 +48,7 @@ test.describe("Recalls page", () => {
     await save(page, "Third finding with no source");
     const card = (text: string) => page.getByRole("listitem").filter({ hasText: text });
     await expect(card("First finding").getByText("Retracted", { exact: true })).toBeVisible();
-    await expect(card("Second finding").getByText("No retraction notice", { exact: true })).toBeVisible();
+    await expect(card("Second finding").getByText("No notice", { exact: true })).toBeVisible();
     await expect(card("Third finding").getByText("Not watched", { exact: true })).toBeVisible();
   });
 
@@ -66,13 +67,26 @@ test.describe("Recalls page", () => {
     await expect(page.getByText("On hold", { exact: true })).toBeVisible();
   });
 
+  test("cautions about a paper its journal has questioned, without a hold", async ({ page }) => {
+    await serve(page);
+    await page.goto("/recalls");
+    await save(page, `Finding https://doi.org/${QUESTIONED}`);
+    await expect(page.getByText("Concern raised", { exact: true })).toBeVisible();
+    await expect(page.getByText(/not retracted, but check it/i)).toBeVisible();
+    await page.getByRole("button", { name: "I checked, keep it" }).click();
+    await page.getByRole("button", { name: "Clear the caution" }).click();
+    await expect(page.getByText("Kept by you", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Put the caution back" }).click();
+    await expect(page.getByText("Concern raised", { exact: true })).toBeVisible();
+  });
+
   test("warns when the feed has stopped updating", async ({ page }) => {
     await serve(page, buildFeed(5));
     await page.goto("/recalls");
     await expect(page.getByText(/recall data is out of date/i)).toBeVisible();
     await save(page, "Finding https://doi.org/10.1000/sound");
     await expect(page.getByText("Not checked", { exact: true })).toBeVisible();
-    await expect(page.getByText("No retraction notice", { exact: true })).toBeHidden();
+    await expect(page.getByText("No notice", { exact: true })).toBeHidden();
   });
 
   test("does not accept a feed that was tampered with", async ({ page }) => {

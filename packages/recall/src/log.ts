@@ -1,7 +1,7 @@
 // The recall log: a list of notices that can only ever be added to.
 //
 // A notice has no room for words. It says which source spoke, whether that source
-// retracted or reinstated a paper, and when. The paper is named by a fingerprint of
+// retracted, questioned or reinstated a paper, and when. The paper is named by a fingerprint of
 // its DOI, so nothing in a notice can carry a claim or an instruction to an assistant.
 
 import { z } from "zod";
@@ -20,7 +20,8 @@ export const NoticeSchema = z
   .object({
     seq: z.number().int().nonnegative().safe(),
     source: z.enum(["publisher", "retraction-watch"]),
-    kind: z.enum(["retraction", "reinstatement"]),
+    /** A "concern" is a journal's warning that a paper may be unreliable, short of retracting it. */
+    kind: z.enum(["retraction", "concern", "reinstatement"]),
     id: hex(64),
     date: z.string().regex(DATE),
   })
