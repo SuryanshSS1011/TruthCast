@@ -84,6 +84,8 @@ export const newWitnessState = (): WitnessState => ({ size: 0, root: EMPTY_ROOT,
 
 /** How long the feed may lag a source before witnesses stop vouching for it. */
 export const MISSING_GRACE_SECONDS = 2 * 86_400;
+/** Real sources changed their minds about 10 times in 63,336 notices, so more than this is padding. */
+const MAX_UNCHECKED = 20;
 const CLOCK_SLACK_SECONDS = 3600;
 
 export type WitnessResult = { signature: string; state: WitnessState } | { refused: string; state: WitnessState };
@@ -120,6 +122,7 @@ export function reviewAndCosign(input: {
     for (const source of SOURCES) if (words[source]) backed.set(`${source}:${id}`, words[source]);
   }
   const before = lastWords(log.slice(0, state.size));
+  const known = new Map(before);
   const touched = new Set<string>();
   for (const n of log.slice(state.size)) {
     const key = `${n.source}:${n.id}`;
@@ -128,12 +131,16 @@ export function reviewAndCosign(input: {
     before.set(key, n);
     touched.add(key);
   }
+  // Notices that were replaced since, and entries that came and went, cannot be checked any more.
+  let unchecked = log.length - state.size - touched.size;
   for (const key of touched) {
     const n = before.get(key)!;
     const word = backed.get(key);
     const matches = word ? word.kind === n.kind && cleanDate(word.date) === n.date : n.kind === "reinstatement" && isWhole(n.source, coverage);
     if (!matches) return refuse(`notice ${n.seq} is not backed by its source`);
+    if (!word && !known.has(key)) unchecked++;
   }
+  if (unchecked > Math.max(MAX_UNCHECKED, (log.length - state.size) / 100)) return refuse(`${unchecked} notices cannot be checked`);
 
   let missing: Missing[];
   try {

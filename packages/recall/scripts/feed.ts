@@ -107,8 +107,8 @@ async function observe() {
   const watch = await observeRetractionWatch(flags.csv);
   const publishers = flags["watch-only"] ? {} : await observePublishers(flags.since);
   let all = merge(watch, publishers);
-  if (!flags["watch-only"]) all = await recheckReversals(all);
   const coverage: Coverage = { allPublisherNotices: !flags["watch-only"] && !flags.since };
+  if (!flags["watch-only"]) all = await recheckReversals(all, coverage.allPublisherNotices!);
   write(flags.observed, JSON.stringify({ coverage, papers: all }));
   console.log(`Retraction Watch: ${Object.keys(watch).length} papers. Publishers: ${Object.keys(publishers).length} papers.`);
 }

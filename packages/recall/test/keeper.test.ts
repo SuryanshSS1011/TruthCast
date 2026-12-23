@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MISSING_GRACE_SECONDS, newWitnessState, proposeNotices, reviewAndCosign, type Observed } from "../src/keeper.js";
 import { fingerprint, type Notice } from "../src/log.js";
-import { observePublishers, watchDate } from "../scripts/observe.js";
+import { observePublishers, recheckReversals, watchDate } from "../scripts/observe.js";
 import { DAY, START, headFor, makeKeys } from "./helpers.js";
 
 const keys = makeKeys();
@@ -91,6 +91,20 @@ test("a witness refuses repeated and wrongly dated notices", () => {
   assert.match(refused({ date: "2099-12-31" }), /not backed/);
 });
 
+test("a witness refuses a log padded with entries that cancel out", () => {
+  const observed: Observed = { "10.1000/a": { publisher: word("retraction") } };
+  const log = proposeNotices([], observed);
+  const padded = (pairs: number): Notice[] => {
+    const extra = Array.from({ length: pairs * 2 }, (_, i): Notice => ({
+      seq: log.length + i, source: "retraction-watch", kind: i % 2 ? "reinstatement" : "retraction", id: fingerprint(`10.1000/made-up-${i >> 1}`), date: "2099-12-31",
+    }));
+    return [...log, ...extra];
+  };
+  for (const state of [newWitnessState(), review(log, observed).state]) {
+    assert.match((review(padded(5_000), observed, state, START + DAY) as { refused: string }).refused, /cannot be checked/);
+  }
+});
+
 test("a witness remembers a hidden publisher notice through shorter reads", () => {
   const shown: Observed = { "10.1000/a": { publisher: word("retraction") } };
   const full: Observed = { ...shown, "10.1000/old": { publisher: word("retraction", "2015-01-01") } };
@@ -126,4 +140,17 @@ test("reads every page of publisher notices, even after a short one, and refuses
   pages = [[work("10.1000/a")], []];
   total = 50;
   await assert.rejects(observePublishers(), /sent 1 of 50/);
+});
+
+test("short and full reads give the same dates for reversals", async (t) => {
+  const watch = word("reinstatement", "2026-12-05");
+  let title = "RETRACTED: A study";
+  t.mock.method(globalThis, "fetch", async () => Response.json({ message: { title: [title] } }));
+  const withNotice: Observed = { "10.1000/a": { publisher: word("retraction", "2020-01-01"), "retraction-watch": watch } };
+  const outsideWindow: Observed = { "10.1000/a": { "retraction-watch": watch } };
+  const full = await recheckReversals(withNotice, true);
+  const log = proposeNotices([], full);
+  assert.deepEqual(proposeNotices(log, await recheckReversals(outsideWindow, false)), []);
+  title = "A study";
+  assert.deepEqual((await recheckReversals(outsideWindow, false))["10.1000/a"], (await recheckReversals(withNotice, true))["10.1000/a"]);
 });

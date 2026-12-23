@@ -117,9 +117,10 @@ export function merge(...parts: Observed[]): Observed {
 /**
  * Publishers rarely announce a reversal, so when Retraction Watch reports one, read the
  * publisher's record of that paper again. The date is taken from the sources, never from
- * the clock, so the feed and every witness write the same notice.
+ * the clock, so the feed and every witness write the same notice. `whole` is false after a
+ * `--since` run, which cannot tell a retraction without a notice from one outside its window.
  */
-export async function recheckReversals(observed: Observed): Promise<Observed> {
+export async function recheckReversals(observed: Observed, whole: boolean): Promise<Observed> {
   const result = { ...observed };
   for (const [doi, words] of Object.entries(observed)) {
     if (words["retraction-watch"]?.kind !== "reinstatement") continue;
@@ -127,9 +128,9 @@ export async function recheckReversals(observed: Observed): Promise<Observed> {
     if (work) {
       const retracted = publisherSaysRetracted(work);
       const { date } = (retracted && words.publisher) || words["retraction-watch"];
-      result[doi] = { ...words, publisher: { kind: retracted ? "retraction" : "reinstatement", date } };
+      if (!retracted || words.publisher || whole) result[doi] = { ...words, publisher: { kind: retracted ? "retraction" : "reinstatement", date } };
     }
-    await pause(250);
+    await pause(1000); // Faster than this, Crossref starts refusing.
   }
   return result;
 }
