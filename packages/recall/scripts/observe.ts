@@ -71,6 +71,7 @@ export async function observePublishers(since?: string): Promise<Observed> {
   const observed: Observed = {};
   for (const type of UPDATE_TYPES) {
     let cursor = "*";
+    let seen = 0;
     for (;;) {
       const url = new URL(CROSSREF);
       url.searchParams.set("filter", [`update-type:${type}`, ...(since ? [`from-update-date:${since}`] : [])].join(","));
@@ -87,8 +88,14 @@ export async function observePublishers(since?: string): Promise<Observed> {
           if (!before || date > before.date) observed[doi] = { publisher: { kind: "retraction", date } };
         }
       }
+      seen += page.items.length;
       cursor = page["next-cursor"];
-      if (page.items.length < 1000 || !cursor) break;
+      // A page can come back short while more remain, so only an empty page ends the list.
+      if (page.items.length === 0 || !cursor) {
+        // Quietly reading half the notices would look like "no notice", so stop instead.
+        if (seen < page["total-results"] * 0.95) throw new Error(`Crossref sent ${seen} of ${page["total-results"]} ${type} notices`);
+        break;
+      }
       await pause(1000);
     }
   }

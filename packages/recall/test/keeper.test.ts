@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MISSING_GRACE_SECONDS, newWitnessState, proposeNotices, reviewAndCosign, type Observed } from "../src/keeper.js";
 import type { Notice } from "../src/log.js";
-import { watchDate } from "../scripts/observe.js";
+import { observePublishers, watchDate } from "../scripts/observe.js";
 import { DAY, START, headFor, makeKeys } from "./helpers.js";
 
 const keys = makeKeys();
@@ -38,4 +38,20 @@ test("a witness refuses unbacked, rewritten and incomplete logs", () => {
 test("reads Retraction Watch dates", () => {
   assert.equal(watchDate("1/5/2026 0:00"), "2026-01-05");
   assert.equal(watchDate("unknown"), null);
+});
+
+test("reads every page of publisher notices, even after a short one, and refuses a partial list", async (t) => {
+  const work = (doi: string, source = "publisher") => ({ "update-to": [{ DOI: doi, type: "retraction", source, updated: { "date-parts": [[2026, 12, 1]] } }] });
+  let pages = [[work("10.1000/a"), work("10.1000/w", "retraction-watch")], [work("10.1000/b")], []];
+  let total = 3;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const query = new URL(url).searchParams;
+    const wanted = query.get("filter")!.startsWith("update-type:retraction");
+    const i = query.get("cursor") === "*" ? 0 : Number(query.get("cursor"));
+    return Response.json({ message: { "total-results": wanted ? total : 0, "next-cursor": String(i + 1), items: wanted ? pages[i] : [] } });
+  });
+  assert.deepEqual(Object.keys(await observePublishers()), ["10.1000/a", "10.1000/b"]);
+  pages = [[work("10.1000/a")], []];
+  total = 50;
+  await assert.rejects(observePublishers(), /sent 1 of 50/);
 });
