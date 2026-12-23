@@ -6,13 +6,13 @@ import type { HoldReason } from '@truthcast/recall/device';
 import type { Fact, FactStatus } from '@truthcast/recall/facts';
 import { COLORS } from '@/theme/theme';
 
-const LOOK: Record<FactStatus['state'] | 'checking', { label: string; tone: keyof typeof COLORS.verdict }> = {
+const LOOK: Record<FactStatus['state'], { label: string; tone: keyof typeof COLORS.verdict }> = {
   confirmed: { label: 'Retracted', tone: 'FALSE' },
   'on-hold': { label: 'On hold', tone: 'MISLEADING' },
   'cleared-by-person': { label: 'Kept by you', tone: 'CONFLICTING' },
   clear: { label: 'No notice', tone: 'TRUE' },
   'not-watched': { label: 'Not watched', tone: 'UNVERIFIABLE' },
-  checking: { label: 'Not checked', tone: 'UNVERIFIABLE' },
+  unknown: { label: 'Not checked', tone: 'UNVERIFIABLE' },
 };
 
 const REASON: Record<HoldReason, string> = {
@@ -33,7 +33,7 @@ type Props = {
 export default function FactCard({ fact, status, onClear, onUndo, onRemove }: Props) {
   const [reviewing, setReviewing] = useState(false);
   const [note, setNote] = useState('');
-  const state = status?.state ?? 'checking';
+  const state = status?.state ?? 'unknown';
   const { label, tone } = LOOK[state];
   const colors = COLORS.verdict[tone];
   const flagged = status?.papers.filter((p) => p.assessment.status !== 'clear') ?? [];

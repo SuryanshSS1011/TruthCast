@@ -66,6 +66,9 @@ test.describe("Recalls page", () => {
     await serve(page, buildFeed(5));
     await page.goto("/recalls");
     await expect(page.getByText(/recall data is out of date/i)).toBeVisible();
+    await save(page, "Finding https://doi.org/10.1000/sound");
+    await expect(page.getByText("Not checked", { exact: true })).toBeVisible();
+    await expect(page.getByText("No notice", { exact: true })).toBeHidden();
   });
 
   test("does not accept a feed that was tampered with", async ({ page }) => {

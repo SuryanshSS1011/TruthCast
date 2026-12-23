@@ -38,7 +38,7 @@ export function findMissing(log: readonly Notice[], observed: Observed): Missing
       const before = last.get(`${source}:${id}`);
       if (!word || word.kind === before) continue;
       // A reversal only matters if somebody was told about the retraction.
-      const told = SOURCES.some((s) => last.get(`${s}:${id}`) === "retraction");
+      const told = SOURCES.some((s) => last.get(`${s}:${id}`) === "retraction" || words[s]?.kind === "retraction");
       if (word.kind === "reinstatement" && !told) continue;
       missing.push({ source, kind: word.kind, id, date: word.date });
     }

@@ -99,10 +99,10 @@ async function observe() {
 }
 
 function propose() {
-  const log = readLog(publishedHead()?.size ?? 0);
-  const start = log.length;
-  const added = proposeNotices(log, readJson(flags.observed) as Observed);
-  log.push(...added);
+  const before = readLog(publishedHead()?.size ?? 0);
+  const start = before.length;
+  const added = proposeNotices(before, readJson(flags.observed) as Observed);
+  const log = before.concat(added);
   // Rewrites only the last partial file and later ones. Devices ignore lines past the published head.
   for (let i = Math.floor(start / CHUNK_SIZE); i * CHUNK_SIZE < log.length; i++) {
     const lines = log.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).map(encodeNotice);

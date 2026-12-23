@@ -89,6 +89,7 @@ export async function observePublishers(since?: string): Promise<Observed> {
         }
       }
       seen += page.items.length;
+      console.error(`Crossref ${type} notices: ${seen} of ${page["total-results"]}`);
       cursor = page["next-cursor"];
       // A page can come back short while more remain, so only an empty page ends the list.
       if (page.items.length === 0 || !cursor) {

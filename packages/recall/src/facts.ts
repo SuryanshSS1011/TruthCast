@@ -30,16 +30,17 @@ export function createFact(text: string, now: number, id: string = crypto.random
 export type PaperStatus = { doi: string; assessment: Assessment; clearedByPerson: boolean };
 export type FactStatus = {
   fact: Fact;
-  state: "not-watched" | "clear" | "on-hold" | "confirmed" | "cleared-by-person";
+  /** "unknown" means no notice was found, but the recall data is too old to rely on that. */
+  state: "not-watched" | "unknown" | "clear" | "on-hold" | "confirmed" | "cleared-by-person";
   papers: PaperStatus[];
 };
 
-const SEVERITY = { "not-watched": 0, clear: 1, "cleared-by-person": 2, "on-hold": 3, confirmed: 4 } as const;
+const SEVERITY = { "not-watched": 0, unknown: 1, clear: 1, "cleared-by-person": 2, "on-hold": 3, confirmed: 4 } as const;
 
 export type LiveLookup = (doi: string) => Promise<LiveRecord>;
 
 /** Looks up a live record only for papers that already have a notice. */
-export async function checkFact(fact: Fact, device: RecallDevice, lookup: LiveLookup): Promise<FactStatus> {
+export async function checkFact(fact: Fact, device: RecallDevice, lookup: LiveLookup, now: number): Promise<FactStatus> {
   const papers = await Promise.all(
     fact.dois.map(async (doi): Promise<PaperStatus> => {
       const words = device.wordsFor(doi);
@@ -53,6 +54,7 @@ export async function checkFact(fact: Fact, device: RecallDevice, lookup: LiveLo
     const next = p.clearedByPerson ? "cleared-by-person" : p.assessment.status;
     if (SEVERITY[next] > SEVERITY[state]) state = next;
   }
+  if (state === "clear" && !device.isCurrent(now)) state = "unknown";
   return { fact, state, papers };
 }
 
@@ -83,6 +85,8 @@ export function assistantLine(state: FactStatus["state"]): string {
       return "The user reviewed a notice about this fact and chose to keep it. Mention the notice if the fact matters to the answer.";
     case "not-watched":
       return "Not watched, because no DOI was saved with this fact. Its status is unknown.";
+    case "unknown":
+      return "Not checked. The recall data is out of date, so this fact's status is unknown.";
     case "clear":
       return "No notice found.";
   }

@@ -50,7 +50,7 @@ export async function checkAll(): Promise<Report> {
   const device = openDevice();
   const result = await syncDevice(device, reader(), now());
   if (result.ok) save("feed.json", device.snapshot());
-  const statuses = await Promise.all(loadFacts().map((fact) => checkFact(fact, device, fetchPublisherRecord)));
+  const statuses = await Promise.all(loadFacts().map((fact) => checkFact(fact, device, fetchPublisherRecord, now())));
   return {
     statuses,
     current: device.isCurrent(now()),

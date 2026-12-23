@@ -24,7 +24,7 @@ export function useRecalls() {
   const check = useCallback(async (list: Fact[]) => {
     const current = device.current;
     if (!current) return;
-    const checked = await Promise.all(list.map((fact) => checkFact(fact, current, fetchPublisherRecord)));
+    const checked = await Promise.all(list.map((fact) => checkFact(fact, current, fetchPublisherRecord, now())));
     setStatuses((before) => ({ ...before, ...Object.fromEntries(checked.map((s) => [s.fact.id, s])) }));
   }, []);
 

@@ -16,6 +16,12 @@ test("proposes each change once, and skips reversals nobody was told about", () 
   assert.deepEqual(proposeNotices(first, { "10.1000/a": { publisher: word("retraction") } }), []);
   const next = proposeNotices(first, { "10.1000/a": { publisher: word("reinstatement"), "retraction-watch": word("retraction") } });
   assert.deepEqual(next.map((n) => [n.seq, n.source, n.kind]), [[1, "publisher", "reinstatement"], [2, "retraction-watch", "retraction"]]);
+
+  // One pass is enough, also when both sources are new and disagree.
+  const both: Observed = { "10.1000/c": { publisher: word("reinstatement"), "retraction-watch": word("retraction") } };
+  const all = proposeNotices([], both);
+  assert.equal(all.length, 2);
+  assert.deepEqual(proposeNotices(all, both), []);
 });
 
 test("a witness refuses unbacked, rewritten and incomplete logs", () => {

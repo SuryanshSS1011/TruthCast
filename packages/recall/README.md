@@ -25,7 +25,7 @@ npm run feed --workspace=packages/recall -- dev   # makes keys, reads both sourc
 npm run dev                                       # then open http://localhost:3000/recalls
 ```
 
-`dev` writes your public keys to `trust.json` and your private keys to `.recall-keys/`, which git ignores. The first run downloads the full history and can take several minutes. Add `--since 2026-12-01` to read only recent publisher notices.
+`dev` writes your public keys to `trust.json` and your private keys to `.recall-keys/`, which git ignores. The first run downloads the full history, which takes about 20 minutes. Add `--since 2026-12-01` to read only recent publisher notices.
 
 One person holding every witness key adds no real protection. Before a public launch, separate organizations need to run the witnesses.
 

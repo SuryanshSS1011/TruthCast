@@ -12,6 +12,7 @@ const LABEL = {
   "on-hold": "ON HOLD",
   "cleared-by-person": "kept by you",
   clear: "no notice",
+  unknown: "NOT CHECKED (recall data is out of date)",
   "not-watched": "not watched (no DOI)",
 } as const;
 

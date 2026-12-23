@@ -48,7 +48,7 @@ async function attack(bad: Set<string>, move: (typeof MOVES)[number]): Promise<O
   const device = new RecallDevice(keys.trust);
   device.update(head, log, START);
   const live = async (doi: string) => ({ retracted: observed[doi]?.publisher?.kind === "retraction" });
-  const state = async (doi: string) => (await checkFact(createFact(doi, START, "f"), device, live)).state;
+  const state = async (doi: string) => (await checkFact(createFact(doi, START, "f"), device, live, START)).state;
   const [sound, retracted] = [await state(SOUND), await state(RETRACTED)];
   return {
     falseConfirm: sound === "confirmed",
