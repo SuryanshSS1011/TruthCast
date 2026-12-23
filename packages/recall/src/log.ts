@@ -11,13 +11,18 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from "@noble/hashes/utils";
 
 const hex = (length: number) => z.string().regex(new RegExp(`^[0-9a-f]{${length}}$`));
 
+/** Used when a source gives no usable date: the retraction still matters. */
+export const UNKNOWN_DATE = "1900-01-01";
+const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+export const cleanDate = (date: string | null | undefined): string => (date && DATE.test(date) ? date : UNKNOWN_DATE);
+
 export const NoticeSchema = z
   .object({
     seq: z.number().int().nonnegative().safe(),
     source: z.enum(["publisher", "retraction-watch"]),
     kind: z.enum(["retraction", "reinstatement"]),
     id: hex(64),
-    date: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
+    date: z.string().regex(DATE),
   })
   .strict();
 export type Notice = z.infer<typeof NoticeSchema>;

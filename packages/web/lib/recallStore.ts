@@ -28,6 +28,15 @@ export function saveFacts(facts: Fact[]) {
   localStorage.setItem(FACTS_KEY, JSON.stringify(facts));
 }
 
+/** Calls back when another tab changes the saved facts. Returns a function that stops it. */
+export function onFactsChanged(callback: () => void): () => void {
+  const listener = (event: StorageEvent) => {
+    if (event.key === FACTS_KEY || event.key === null) callback();
+  };
+  window.addEventListener('storage', listener);
+  return () => window.removeEventListener('storage', listener);
+}
+
 // The checked feed is several megabytes, too big for localStorage.
 function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {

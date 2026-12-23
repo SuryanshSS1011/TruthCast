@@ -10,8 +10,8 @@ import { MAX_AGE_SECONDS, type RecallDevice } from "./device.js";
 import { syncDevice, type FeedReader, type SyncResult } from "./sync.js";
 
 const TAG = "truthcast-recall/v1";
-/** Solana's memo limit for a transaction with one signer. */
-export const MAX_MEMO_BYTES = 566;
+/** Solana allows 566 bytes, but its memo program ran out of its default budget at 540 in a local test. */
+export const MAX_MEMO_BYTES = 500;
 
 const toBase64 = (hex: string) => btoa(String.fromCharCode(...hex.match(/../g)!.map((byte) => parseInt(byte, 16))));
 const toHex = (base64: string) => [...atob(base64)].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
@@ -52,39 +52,50 @@ export function readCheckpoint(memo: string, trust: Trust): Head | null {
 /** Newest first. Throws when the public record could not be read. */
 export type LedgerReader = () => Promise<string[]>;
 
-/** Asks for the address's whole recent history, the same question for every user. */
+const PAGE_SIZE = 1000;
+const MAX_PAGES = 5;
+
+/**
+ * Asks for the address's recent history, the same question for every user. Anyone can post
+ * junk to the address, so this reads further back until it finds a signed checkpoint.
+ */
 export const solanaReader =
-  (rpcUrl: string, address: string, fetcher: typeof fetch = fetch): LedgerReader =>
+  (rpcUrl: string, trust: Trust, fetcher: typeof fetch = fetch): LedgerReader =>
   async () => {
-    const response = await fetcher(rpcUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "getSignaturesForAddress",
-        params: [address, { limit: 1000, commitment: "finalized" }],
-      }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!response.ok) throw new Error(`Solana answered ${response.status}`);
-    const body = (await response.json()) as { result?: { memo: string | null; err: unknown }[] };
-    if (!Array.isArray(body.result)) throw new Error("Solana gave no result");
-    return body.result.flatMap((entry) => (entry.memo && !entry.err ? [entry.memo] : []));
+    let before: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const response = await fetcher(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getSignaturesForAddress",
+          params: [trust.solana, { limit: PAGE_SIZE, commitment: "finalized", ...(before ? { before } : {}) }],
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) throw new Error(`Solana answered ${response.status}`);
+      const body = (await response.json()) as { result?: { signature: string; memo: string | null; err: unknown }[] };
+      if (!Array.isArray(body.result)) throw new Error("Solana gave no result");
+      const memos = new Set(body.result.flatMap((entry) => (entry.memo && !entry.err ? [entry.memo] : [])));
+      const signed = [...memos].filter((memo) => readCheckpoint(memo, trust));
+      if (signed.length > 0 || body.result.length < PAGE_SIZE) return signed;
+      before = body.result.at(-1)!.signature;
+    }
+    return [];
   };
 
 export type PublicRecord =
-  | { state: "not-set-up" | "unreachable" | "none" }
+  | { state: "not-set-up" | "unreachable" }
+  /** The address is known, but no signed checkpoint was found. That is unusual, so people are warned. */
+  | { state: "none" }
   /** "overdue" means it matches, but the feed has not posted a checkpoint for too long. */
   | { state: "matches" | "overdue"; time: number }
   | { state: "conflict" };
 
-// Checking signatures takes time, so junk posted to the address must not slow a device down.
-const MAX_CHECKED = 100;
-
 export function comparePublicRecord(device: RecallDevice, memos: readonly string[], trust: Trust): PublicRecord {
-  const candidates = [...new Set(memos.filter((memo) => memo.includes(TAG)))].slice(0, MAX_CHECKED);
-  const checkpoints = candidates.map((memo) => readCheckpoint(memo, trust)).filter((c): c is Head => c !== null);
+  const checkpoints = [...new Set(memos)].map((memo) => readCheckpoint(memo, trust)).filter((c): c is Head => c !== null);
 
   const comparable = checkpoints.filter((c) => c.size <= device.size);
   const roots = device.rootsAt(comparable.map((c) => c.size));

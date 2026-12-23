@@ -11,7 +11,7 @@ import { COLORS } from '@/theme/theme';
 const RECORD_NOTE: Partial<Record<PublicRecord['state'], string>> = {
   matches: ' It matches the public record on Solana.',
   overdue: ' It matches the public record on Solana, but that record has not been updated lately.',
-  none: ' The public record on Solana has nothing to compare it with yet.',
+  none: ' No signed checkpoint was found on Solana, so this copy could not be compared. Someone may be hiding the public record.',
   unreachable: ' The public record on Solana could not be checked.',
 };
 
@@ -32,12 +32,12 @@ function FeedAlert({ feed }: { feed: FeedStatus }) {
   if (feed.state === 'out-of-date') {
     return (
       <Alert severity="error">
-        Recall data is out of date{day ? ` (last good update: ${day})` : ''}. “No notice” may be wrong until it updates.
+        Recall data is out of date{day ? ` (last good update: ${day})` : ''}. “No retraction notice” may be wrong until it updates.
       </Alert>
     );
   }
   return (
-    <Alert severity="success">
+    <Alert severity={feed.record === 'matches' || feed.record === 'not-set-up' ? 'success' : 'warning'}>
       Up to date as of {day}, with {feed.notices.toLocaleString()} notices checked on this device.
       {RECORD_NOTE[feed.record]}
       {feed.problem ? ' The latest update could not be used.' : ''}
@@ -48,6 +48,7 @@ function FeedAlert({ feed }: { feed: FeedStatus }) {
 export default function RecallsPage() {
   const { facts, statuses, feed, storageError, refresh, add, remove, clear, undo } = useRecalls();
   const [text, setText] = useState('');
+  const [notSaved, setNotSaved] = useState(false);
 
   return (
     <Box sx={{ minHeight: '100vh', backgroundColor: COLORS.bg.base }}>
@@ -71,8 +72,9 @@ export default function RecallsPage() {
             onSubmit={(e: React.FormEvent) => {
               e.preventDefault();
               if (!text.trim()) return;
-              add(text);
-              setText('');
+              const saved = add(text);
+              setNotSaved(!saved);
+              if (saved) setText('');
             }}
             sx={{ my: 4, display: 'grid', gap: 1.5 }}
           >
@@ -85,6 +87,7 @@ export default function RecallsPage() {
               onChange={(e) => setText(e.target.value)}
               inputProps={{ maxLength: 5000 }}
             />
+            {notSaved && <Alert severity="error">This fact was not saved. The browser’s storage may be full or blocked.</Alert>}
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Button type="submit" variant="contained" disabled={!text.trim()}>Save fact</Button>
               <Button onClick={() => void refresh()}>Check again</Button>

@@ -4,7 +4,7 @@ import { RecallDevice } from "../src/device.js";
 import { extractDois } from "../src/doi.js";
 import { assistantLine, checkFact, clearHold, createFact, undoClear } from "../src/facts.js";
 import { fingerprint, type Notice } from "../src/log.js";
-import { fetchPublisherRecord, publisherSaysRetracted } from "../src/publisher.js";
+import { PublisherRecords, publisherSaysRetracted } from "../src/publisher.js";
 import { START, blindCosign, headFor, makeKeys } from "./helpers.js";
 
 const keys = makeKeys();
@@ -81,6 +81,9 @@ test("finds DOIs in messy text without cutting into a different one", () => {
     ["https://doi.org/10.1000%2Fabc%28x%29?utm=1", ["10.1000/abc(x)"]],
     ["[Study](https://doi.org/10.1000/abc), 100%", ["10.1000/abc"]],
     ["10.1000/a and 10.1000/a, 10.1000/ab;", ["10.1000/a", "10.1000/ab"]],
+    ["[10.1000/a.b](https://doi.org/10.1000/a.b)", ["10.1000/a.b"]],
+    ["10.1000/a;10.1000/b,10.1000/c", ["10.1000/a", "10.1000/b", "10.1000/c"]],
+    ["https://x.com/doi/10.1000/a/full and /10.1000/b.pdf", ["10.1000/a", "10.1000/b"]],
     ["version 10.2, costs 10.50/unit", []],
   ];
   for (const [text, dois] of cases) assert.deepEqual(extractDois(text), dois, text);
@@ -100,25 +103,85 @@ test("reads the publisher's own word and ignores marks from Retraction Watch", (
   assert.equal(publisherSaysRetracted({ title: ["Retraction: A routing model"] }), false); // The notice, not the paper.
 });
 
-test("asks the publisher's record one paper at a time, and survives refusals and failures", async () => {
-  const waits: number[] = [];
-  const wait = async (ms: number) => void waits.push(ms);
-  let now = 0;
-  let most = 0;
-  let refusals = 2;
+/** A Crossref whose time only passes when the code waits. */
+function fakeCrossref(answer: (doi: string) => Response | Error, secondsPerAnswer = 0.3) {
+  let time = 0;
+  let running = 0;
+  const stats = { most: 0, asked: [] as string[], seconds: () => time / 1000 };
   const fetcher = (async (url: string) => {
-    most = Math.max(most, ++now);
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    now--;
-    if (url.endsWith("3")) throw new Error("offline");
-    if (url.endsWith("1") && refusals-- > 0) return new Response(null, { status: 429 });
-    if (url.endsWith("4")) return new Response(null, { status: 429 });
-    return Response.json({ message: { title: ["RETRACTED: x"] } });
+    const doi = decodeURIComponent(url.split("/works/")[1]!);
+    stats.asked.push(doi);
+    stats.most = Math.max(stats.most, ++running);
+    await Promise.resolve();
+    time += secondsPerAnswer * 1000;
+    running--;
+    const result = answer(doi);
+    if (result instanceof Error) throw result;
+    return result;
   }) as unknown as typeof fetch;
-  const results = await Promise.all([0, 1, 2, 3, 4].map((i) => fetchPublisherRecord(`10.1000/${i}`, fetcher, wait)));
-  assert.equal(most, 1);
-  assert.deepEqual(results.map((r) => r?.retracted ?? null), [true, true, true, null, null]);
-  assert.ok(waits.includes(10_000));
+  const records = new PublisherRecords({ fetcher, clock: () => time, wait: async (ms) => void (time += ms) });
+  return { records, stats };
+}
+const retractedAnswer = () => Response.json({ message: { title: ["RETRACTED: x"] } });
+const many = (n: number) => Array.from({ length: n }, (_, i) => `10.1000/${i}`);
+
+test("asks the publisher's record one paper at a time, retries, and keeps answers", async () => {
+  let refusals = 2;
+  const { records, stats } = fakeCrossref((doi) => {
+    if (doi === "10.1000/3") return new Error("offline");
+    if (doi === "10.1000/1" && refusals-- > 0) return new Response(null, { status: 429 });
+    return retractedAnswer();
+  });
+  const results = await Promise.all(many(5).map(records.within(60_000)));
+  assert.deepEqual(results.map((r) => r?.retracted ?? null), [true, true, true, null, true]);
+  assert.equal(stats.most, 1);
+  stats.asked.length = 0;
+  await Promise.all(many(5).map(records.within(60_000)));
+  assert.deepEqual(stats.asked, ["10.1000/3"]);
+});
+
+test("a refusing or slow Crossref cannot hold up an answer", async () => {
+  const refusing = fakeCrossref(() => new Response(null, { status: 429 }));
+  assert.ok((await Promise.all(many(90).map(refusing.records.within(20_000)))).every((r) => r === null));
+  assert.ok(refusing.stats.seconds() <= 21, `took ${refusing.stats.seconds()} s`);
+
+  const slow = fakeCrossref(retractedAnswer);
+  const known = async () => (await Promise.all(many(90).map(slow.records.within(20_000)))).filter((r) => r !== null).length;
+  const first = await known();
+  assert.ok(first > 20 && first < 90);
+  assert.ok(slow.stats.seconds() <= 21, `took ${slow.stats.seconds()} s`);
+  await known();
+  assert.equal(await known(), 90); // Later checks finish the list.
+});
+
+test("a hold cleared while confirmed stays cleared when the publisher's record is offline", async () => {
+  const { device, say } = feed();
+  say("retraction-watch", "retraction");
+  const fact = createFact(`doi:${DOI}`, START, "f6");
+  const cleared = clearHold(await checkFact(fact, device, says(true), START), START);
+  assert.equal((await checkFact(cleared, device, async () => null, START)).state, "cleared-by-person");
+});
+
+test("finds a retracted paper however it is cited", async () => {
+  const real = ["10.1016/j.frl.2023.104480", "10.1016/s0140-6736(97)11096-0", "10.1002/(sici)1521-3951(199905)213:1<153::aid-pssb153>3.0.co;2-1"];
+  for (const doi of real) {
+    const device = new RecallDevice(keys.trust);
+    const log: Notice[] = [{ seq: 0, source: "retraction-watch", kind: "retraction", id: fingerprint(doi), date: "2026-12-01" }];
+    device.update(blindCosign(headFor(log, START, keys.feed), keys), log, START);
+    const styles = [
+      `[${doi}](https://doi.org/${doi}).`, `([doi:${doi}](https://doi.org/${doi}))`, `[https://doi.org/${doi}](https://doi.org/${doi})`,
+      `<a href="https://doi.org/${doi}">${doi}</a>`, `doi:${doi},10.1000/other`, `doi:${doi};10.1000/other`, `10.1000/other;${doi}`,
+      `https://example.com/doi/${doi}/full`, `https://example.com/pdf/${doi}.pdf`, `https://example.com/${encodeURIComponent(doi)}/full.html#s1`,
+      `https://example.com/file?id=${doi}&type=printable`, `| Finding |${doi}|`, `${doi}[1]`, `${doi}\u2014a finding`, `**${doi}**: finding`,
+      `${doi}'s result`, `{"doi":"${doi}"}`, `doi = {${doi}},`, `https://example.com/content/${doi}v2.full.pdf`,
+    ];
+    for (const text of styles) assert.equal((await checkFact(createFact(text, START, "f"), device, says(true), START)).state, "confirmed", text);
+    assert.equal((await checkFact(createFact(`doi:${doi}9`, START, "f"), device, says(true), START)).state, "clear");
+  }
+});
+
+test("saves a fact with many papers", () => {
+  assert.equal(createFact(many(120).join(" "), START, "f").dois.length, 120);
 });
 
 test("never says a fact is clear when the recall data is missing or old", async () => {

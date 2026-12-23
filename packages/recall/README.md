@@ -2,12 +2,12 @@
 
 When a study is retracted, this finds the saved facts that rest on it and puts them on hold, for people and for AI assistants. It uses only free services.
 
-This version covers research retractions. Facts are matched by DOI, so a fact without one is shown as "not watched".
+This version covers research retractions. Facts are matched by DOI, so a fact without one is shown as "not watched". Corrections and expressions of concern are not covered.
 
 ## How it works
 
 1. **Feed.** Once a day, a script reads publisher notices (Crossref) and Retraction Watch, and adds what changed to a log that can only grow.
-2. **Witnesses.** Each witness reads the same sources itself. It co-signs only if every new notice is backed by its source, nothing earlier was changed, and nothing has been missing for more than two days. Two of three must agree.
+2. **Witnesses.** Each witness reads the same sources itself. It co-signs only if the newest notice about each changed paper matches its source, nothing is repeated, nothing earlier was changed, and nothing has been missing for more than two days. Two of three must agree.
 3. **Your device.** It downloads the log, checks the signatures and compares it with your saved facts locally. Only when a paper has a notice is its DOI sent to Crossref, to read the publisher's record.
 4. **Public record.** The signed summary of each published log is also posted to Solana's free test network. Your device compares its copy with that record, so the feed cannot show you a different history from everyone else. If they differ, the page and the assistant say so, and "no notice" becomes "not checked".
 5. **Holds.** One source is enough for a hold. "Retracted" needs both the publisher's live record and Retraction Watch.
@@ -26,7 +26,7 @@ npm run feed --workspace=packages/recall -- dev   # makes keys, reads both sourc
 npm run dev                                       # then open http://localhost:3000/recalls
 ```
 
-`dev` writes your public keys to `trust.json` and your private keys to `.recall-keys/`, which git ignores. The first run downloads the full history, which takes about 20 minutes. Add `--since 2026-12-01` to read only recent publisher notices.
+`dev` writes your public keys to `trust.json` and your private keys to `.recall-keys/`, which git ignores. The first run downloads the full history, which takes about 20 minutes. Add `--since 2026-12-01` to read only recent publisher notices while developing.
 
 One person holding every witness key adds no real protection. Before a public launch, separate organizations need to run the witnesses.
 
@@ -61,13 +61,17 @@ Facts are stored in `~/.truthcast`. The website keeps its own list in the browse
 
 | Step | Command (`npm run feed --workspace=packages/recall -- …`) | Who |
 |---|---|---|
-| 1 | `observe --since <a week ago>` | feed |
+| 1 | `observe` | feed |
 | 2 | `propose` | feed, with `RECALL_FEED_KEY` |
 | 3 | `observe`, then `cosign --name witness-1 --state <file>` | each witness, with its own `RECALL_WITNESS_KEY` |
 | 4 | `publish` | feed; refuses with fewer than two valid co-signatures |
 | 5 | `checkpoint` | feed, with `SOLANA_PRIVATE_KEY` |
 
-A witness's first run must read the full history, so leave out `--since` that time. The feed is plain files, so any static host works. Set `NEXT_PUBLIC_RECALL_FEED_URL` if it is not served from `/feed`.
+Leave out `--since` here. Only a full read shows that a publisher has dropped a notice, and a new witness needs the whole history. A source that suddenly loses more than 1% of its entries is treated as a cut-off download, and nothing is proposed or signed.
+
+Keep `proposed.json` and the `notices` folder even when a publish fails. The next `propose` continues from them, because witnesses never sign a second version of a log they have signed.
+
+The feed is plain files, so any static host works. Set `NEXT_PUBLIC_RECALL_FEED_URL` if it is not served from `/feed`.
 
 ### Post to Solana
 
@@ -77,11 +81,13 @@ A checkpoint holds the number of notices, a hash of the log, the time and the si
 
 ## Known limits
 
+- Crossref allows only a few lookups a second. The assistant's check answers within about 20 seconds, so with many held facts some first show as "on hold, not confirmed" and are confirmed in later checks.
+
 - If both sources are wrong, the recall is wrong too. Crossref also hosts the Retraction Watch data, so the two are separate records but not fully separate organizations.
 - Two stolen witness keys plus the feed key can cause false holds. They can hide a notice only from everyone at once, because hiding it from one person no longer matches Solana. They cannot confirm a false recall.
 - There is no way yet to replace a stolen key other than releasing a new `trust.json`.
 - The Solana check relies on one server to read the public record. That server can leave checkpoints out, which removes the extra check, but it cannot fake one. The page says when the record could not be checked, is missing or has stopped.
-- Someone could flood the address with junk so that real checkpoints are not found. The page then says there is nothing to compare.
+- Someone could flood the address with junk. Devices read back through 5,000 posts to find a signed checkpoint, and warn when they find none. Posting a checkpoint daily makes flooding harder to keep up.
 - The test network can be reset, which erases old checkpoints. A permanent record would need Solana's main network, which costs money.
 - Publisher reversals are only looked for when Retraction Watch reports one.
 

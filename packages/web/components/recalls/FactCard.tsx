@@ -10,7 +10,7 @@ const LOOK: Record<FactStatus['state'], { label: string; tone: keyof typeof COLO
   confirmed: { label: 'Retracted', tone: 'FALSE' },
   'on-hold': { label: 'On hold', tone: 'MISLEADING' },
   'cleared-by-person': { label: 'Kept by you', tone: 'CONFLICTING' },
-  clear: { label: 'No notice', tone: 'TRUE' },
+  clear: { label: 'No retraction notice', tone: 'TRUE' },
   'not-watched': { label: 'Not watched', tone: 'UNVERIFIABLE' },
   unknown: { label: 'Not checked', tone: 'UNVERIFIABLE' },
 };
@@ -19,7 +19,7 @@ const REASON: Record<HoldReason, string> = {
   'both sources': 'The publisher and Retraction Watch both list this paper as retracted.',
   'one source': 'One source lists this paper as retracted. The other does not, so this is not confirmed.',
   'sources disagree': 'The sources disagree. The retraction may have been reversed, or one record may be out of date.',
-  'publisher record not checked yet': 'There is a notice about this paper, but the publisher’s record could not be reached.',
+  'publisher record not checked yet': 'There is a notice about this paper, but the publisher’s record has not been checked yet.',
 };
 
 type Props = {
@@ -44,6 +44,11 @@ export default function FactCard({ fact, status, onClear, onUndo, onRemove }: Pr
       <Chip label={label} size="small" sx={{ color: colors.fg, backgroundColor: colors.bg, border: `1px solid ${colors.border}`, mb: 1.5 }} />
       <Typography sx={{ color: COLORS.text.primary, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{fact.text}</Typography>
 
+      {fact.dois.length > 0 && (
+        <Typography sx={{ color: COLORS.text.secondary, fontSize: '0.8125rem', mt: 1, overflowWrap: 'anywhere' }}>
+          Watching {fact.dois.join(', ')}
+        </Typography>
+      )}
       {state === 'not-watched' && (
         <Typography sx={{ color: COLORS.text.secondary, fontSize: '0.8125rem', mt: 1 }}>
           Add the paper’s DOI or doi.org link to this fact so it can be watched.

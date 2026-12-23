@@ -19,7 +19,7 @@ import {
   type Notice,
   type Trust,
 } from "../src/log.js";
-import { newWitnessState, proposeNotices, reviewAndCosign, type Observed, type WitnessState } from "../src/keeper.js";
+import { newWitnessState, proposeNotices, reviewAndCosign, type Coverage, type Observed, type WitnessState } from "../src/keeper.js";
 import { CHUNK_SIZE, chunkName, decodeChunk, encodeNotice } from "../src/sync.js";
 import { DEVNET_URL, keypairFrom, newTestWallet, postMemo } from "./solana.js";
 import { merge, observePublishers, observeRetractionWatch, recheckReversals } from "./observe.js";
@@ -46,7 +46,6 @@ const { positionals, values: flags } = parseArgs({
 if (existsSync(join(ROOT, ".env"))) process.loadEnvFile(join(ROOT, ".env"));
 
 const now = () => Math.floor(Date.now() / 1000);
-const today = () => new Date().toISOString().slice(0, 10);
 const readJson = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 
 function write(file: string, content: string, mode?: number) {
@@ -81,6 +80,21 @@ function readLog(size: number): Notice[] {
   return log.slice(0, size);
 }
 
+const readObserved = () => readJson(flags.observed) as { coverage: Coverage; papers: Observed };
+
+/**
+ * The log to add to: the last one proposed, published or not. Witnesses never sign a second
+ * version of a log they have signed, so starting over from the published one would stop them.
+ */
+function latestLog(): Notice[] {
+  const file = join(flags.feed, "proposed.json");
+  const head = existsSync(file) ? HeadSchema.parse(readJson(file)) : publishedHead();
+  if (!head) return [];
+  const log = readLog(head.size);
+  if (extendRoot(EMPTY_ROOT, log) !== head.root) throw new Error("The notice files do not match the last signed log. Restore them before going on.");
+  return log;
+}
+
 function keys() {
   if (existsSync(join(flags.keys, "feed"))) throw new Error(`Keys already exist in ${flags.keys}. Move them away first.`);
   const made = Object.fromEntries(["feed", ...WITNESS_NAMES].map((name) => [name, newPrivateKey()]));
@@ -98,15 +112,17 @@ async function observe() {
   const watch = await observeRetractionWatch(flags.csv);
   const publishers = flags["watch-only"] ? {} : await observePublishers(flags.since);
   let all = merge(watch, publishers);
-  if (!flags["watch-only"]) all = await recheckReversals(all, today());
-  write(flags.observed, JSON.stringify(all));
+  if (!flags["watch-only"]) all = await recheckReversals(all);
+  const coverage: Coverage = { allPublisherNotices: !flags["watch-only"] && !flags.since };
+  write(flags.observed, JSON.stringify({ coverage, papers: all }));
   console.log(`Retraction Watch: ${Object.keys(watch).length} papers. Publishers: ${Object.keys(publishers).length} papers.`);
 }
 
 function propose() {
-  const before = readLog(publishedHead()?.size ?? 0);
+  const before = latestLog();
   const start = before.length;
-  const added = proposeNotices(before, readJson(flags.observed) as Observed);
+  const observed = readObserved();
+  const added = proposeNotices(before, observed.papers, observed.coverage);
   const log = before.concat(added);
   // Rewrites only the last partial file and later ones. Devices ignore lines past the published head.
   for (let i = Math.floor(start / CHUNK_SIZE); i * CHUNK_SIZE < log.length; i++) {
@@ -120,11 +136,13 @@ function propose() {
 
 function cosign(name: string) {
   const head = HeadSchema.parse(readJson(join(flags.feed, "proposed.json")));
+  const observed = readObserved();
   const stateFile = flags.state ?? join(flags.keys, `${name}.state.json`);
   const result = reviewAndCosign({
     head,
     log: readLog(head.size),
-    observed: readJson(flags.observed) as Observed,
+    observed: observed.papers,
+    coverage: observed.coverage,
     feedPublicKey: readTrust().feed,
     witnessPrivateKey: privateKey(name, "RECALL_WITNESS_KEY"),
     state: existsSync(stateFile) ? (readJson(stateFile) as WitnessState) : newWitnessState(),

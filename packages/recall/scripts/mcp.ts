@@ -5,9 +5,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { assistantLine, createFact } from "../src/facts.js";
-import { checkAll, freshnessLine, loadFacts, saveFacts } from "./store.js";
+import { checkAll, freshnessLine, isSetUp, loadFacts, saveFacts } from "./store.js";
 
 const server = new McpServer({ name: "truthcast-recall", version: "0.1.0" });
+/** Well under the 60 seconds that assistants usually wait for a tool. */
+const BUDGET_MS = 20_000;
 const reply = (text: string) => ({ content: [{ type: "text" as const, text }] });
 
 server.tool(
@@ -17,7 +19,9 @@ server.tool(
   async ({ text }) => {
     const fact = createFact(text, Math.floor(Date.now() / 1000));
     saveFacts([...loadFacts(), fact]);
-    return reply(`Saved as ${fact.id}. ${fact.dois.length ? `Watching ${fact.dois.length} paper(s).` : assistantLine("not-watched")}`);
+    const watching = `Watching ${fact.dois.join(", ")}. If a DOI looks wrong, save the fact again with a plain doi.org link.`;
+    const note = !fact.dois.length ? assistantLine("not-watched") : isSetUp() ? watching : "The recall feed is not set up yet, so nothing is being checked.";
+    return reply(`Saved as ${fact.id}. ${note}`);
   },
 );
 
@@ -26,7 +30,7 @@ server.tool(
   "Check every saved fact against the recall feed. Call this before relying on a saved fact. Only the user can clear a hold, with the TruthCast command line.",
   {},
   async () => {
-    const report = await checkAll();
+    const report = await checkAll(BUDGET_MS);
     const lines = report.statuses.map((s) => `[${s.fact.id}] ${assistantLine(s.state)}\nSaved text: ${JSON.stringify(s.fact.text)}`);
     return reply([freshnessLine(report), ...(lines.length ? lines : ["No facts are saved yet."])].join("\n\n"));
   },

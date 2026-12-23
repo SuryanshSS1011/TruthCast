@@ -8,7 +8,7 @@ import { refreshDevice, solanaReader, type PublicRecord } from "../src/checkpoin
 import { DeviceStateSchema, RecallDevice } from "../src/device.js";
 import { FactListSchema, checkFact, type Fact, type FactStatus } from "../src/facts.js";
 import { TrustSchema, type Trust } from "../src/log.js";
-import { fetchPublisherRecord } from "../src/publisher.js";
+import { PublisherRecords } from "../src/publisher.js";
 import { httpReader, type FeedReader } from "../src/sync.js";
 
 const HOME = process.env.TRUTHCAST_HOME ?? join(homedir(), ".truthcast");
@@ -52,18 +52,25 @@ const reader = (): FeedReader =>
 
 export type Report = { statuses: FactStatus[]; current: boolean; updatedAt: number; record: PublicRecord; problem?: string };
 
-export async function checkAll(): Promise<Report> {
+const records = new PublisherRecords();
+
+/** False until the feed has keys, so nobody is told that a fact is watched when it is not. */
+export const isSetUp = () => TrustSchema.safeParse(JSON.parse(readFileSync(TRUST_FILE, "utf8"))).success;
+
+/** Holds never wait for the publisher's record: after `budgetMs`, they are reported unconfirmed. */
+export async function checkAll(budgetMs: number): Promise<Report> {
   const trust = readTrust();
   const { device, result, record } = await refreshDevice({
     device: openDevice(trust),
     empty: () => new RecallDevice(trust),
     trust,
     readFeed: reader(),
-    readLedger: trust.solana ? solanaReader(SOLANA, trust.solana) : null,
+    readLedger: trust.solana ? solanaReader(SOLANA, trust) : null,
     now: now(),
   });
   if (result.ok || device.conflict) save("feed.json", device.snapshot());
-  const statuses = await Promise.all(loadFacts().map((fact) => checkFact(fact, device, fetchPublisherRecord, now())));
+  const lookup = records.within(budgetMs);
+  const statuses = await Promise.all(loadFacts().map((fact) => checkFact(fact, device, lookup, now())));
   return {
     statuses,
     current: device.isCurrent(now()),
@@ -77,7 +84,7 @@ const RECORD_NOTE: Record<PublicRecord["state"], string> = {
   "not-set-up": "",
   matches: " It matches the public record on Solana.",
   overdue: " It matches the public record on Solana, but that record has not been updated lately.",
-  none: " The public record on Solana has nothing to compare it with yet.",
+  none: " WARNING: no signed checkpoint was found on Solana, so this copy could not be compared. Someone may be hiding the public record.",
   unreachable: " The public record on Solana could not be checked.",
   conflict: "",
 };
