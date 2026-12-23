@@ -9,7 +9,8 @@ This version covers research retractions. Facts are matched by DOI, so a fact wi
 1. **Feed.** Once a day, a script reads publisher notices (Crossref) and Retraction Watch, and adds what changed to a log that can only grow.
 2. **Witnesses.** Each witness reads the same sources itself. It co-signs only if every new notice is backed by its source, nothing earlier was changed, and nothing has been missing for more than two days. Two of three must agree.
 3. **Your device.** It downloads the log, checks the signatures and compares it with your saved facts locally. Only when a paper has a notice is its DOI sent to Crossref, to read the publisher's record.
-4. **Holds.** One source is enough for a hold. "Retracted" needs both the publisher's live record and Retraction Watch.
+4. **Public record.** The signed summary of each published log is also posted to Solana's free test network. Your device compares its copy with that record, so the feed cannot show you a different history from everyone else. If they differ, the page and the assistant say so, and "no notice" becomes "not checked".
+5. **Holds.** One source is enough for a hold. "Retracted" needs both the publisher's live record and Retraction Watch.
 
 A notice holds a source, a status, a date and a fingerprint of the DOI. It has no room for text, and it can never change or delete a saved fact.
 
@@ -64,14 +65,24 @@ Facts are stored in `~/.truthcast`. The website keeps its own list in the browse
 | 2 | `propose` | feed, with `RECALL_FEED_KEY` |
 | 3 | `observe`, then `cosign --name witness-1 --state <file>` | each witness, with its own `RECALL_WITNESS_KEY` |
 | 4 | `publish` | feed; refuses with fewer than two valid co-signatures |
+| 5 | `checkpoint` | feed, with `SOLANA_PRIVATE_KEY` |
 
 A witness's first run must read the full history, so leave out `--since` that time. The feed is plain files, so any static host works. Set `NEXT_PUBLIC_RECALL_FEED_URL` if it is not served from `/feed`.
+
+### Post to Solana
+
+Run `checkpoint` after each `publish`. If `SOLANA_PRIVATE_KEY` is not set, the first run makes a test wallet and asks you to fund it for free at https://faucet.solana.com. Use a wallet that holds nothing of value. The first checkpoint adds the wallet's public address to `trust.json`; commit that change so every device starts checking. The command refuses to post to any network except the test one (devnet).
+
+A checkpoint holds the number of notices, a hash of the log, the time and the signatures. It counts only if the feed and two witnesses signed it, whoever posted it. So anyone who catches them signing two different histories can post the second one to the same address as proof.
 
 ## Known limits
 
 - If both sources are wrong, the recall is wrong too. Crossref also hosts the Retraction Watch data, so the two are separate records but not fully separate organizations.
-- Two stolen witness keys plus the feed key can cause false holds or hide a notice. They cannot confirm a false recall.
+- Two stolen witness keys plus the feed key can cause false holds. They can hide a notice only from everyone at once, because hiding it from one person no longer matches Solana. They cannot confirm a false recall.
 - There is no way yet to replace a stolen key other than releasing a new `trust.json`.
+- The Solana check relies on one server to read the public record. That server can leave checkpoints out, which removes the extra check, but it cannot fake one. The page says when the record could not be checked, is missing or has stopped.
+- Someone could flood the address with junk so that real checkpoints are not found. The page then says there is nothing to compare.
+- The test network can be reset, which erases old checkpoints. A permanent record would need Solana's main network, which costs money.
 - Publisher reversals are only looked for when Retraction Watch reports one.
 
 ## Tests

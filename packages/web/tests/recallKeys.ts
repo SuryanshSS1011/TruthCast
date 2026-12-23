@@ -7,4 +7,5 @@ export const TEST_TRUST = {
   feed: publicKeyOf(FEED_KEY),
   witnesses: { a: publicKeyOf(WITNESS_KEYS.a), b: publicKeyOf(WITNESS_KEYS.b) },
   quorum: 2,
+  solana: "11111111111111111111111111111112",
 };

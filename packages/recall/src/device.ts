@@ -40,6 +40,8 @@ export const DeviceStateSchema = z.object({
   root: z.string(),
   time: z.number().int().nonnegative(),
   notices: z.array(NoticeSchema),
+  /** This copy contradicts the public record. */
+  conflict: z.boolean().default(false),
 });
 export type DeviceState = z.infer<typeof DeviceStateSchema>;
 
@@ -47,10 +49,12 @@ export class RecallDevice {
   private state: DeviceState;
   private latest = new Map<string, Partial<Record<NoticeSource, SourceWord>>>();
 
-  constructor(private readonly trust: Trust, saved?: DeviceState) {
+  constructor(private readonly trust: Trust, saved?: z.input<typeof DeviceStateSchema>) {
     // Never trust storage blindly: a saved log that does not match its own root is dropped.
     const usable = saved && saved.notices.length === saved.size && extendRoot(EMPTY_ROOT, saved.notices) === saved.root;
-    this.state = usable ? { ...saved, notices: [...saved.notices] } : { size: 0, root: EMPTY_ROOT, time: 0, notices: [] };
+    this.state = usable 
+      ? { ...saved, notices: [...saved.notices], conflict: saved.conflict ?? false }
+      : { size: 0, root: EMPTY_ROOT, time: 0, notices: [], conflict: false };
     this.index(this.state.notices);
   }
 
@@ -69,12 +73,32 @@ export class RecallDevice {
     return this.state.time;
   }
 
+  get conflict() {
+    return this.state.conflict;
+  }
+  set conflict(value: boolean) {
+    this.state.conflict = value;
+  }
+
+  /** The log's root as it was at each of these sizes. */
+  rootsAt(sizes: readonly number[]): Map<number, string> {
+    const roots = new Map([[this.state.size, this.state.root]]);
+    let root = EMPTY_ROOT;
+    let from = 0;
+    for (const size of [...new Set(sizes)].filter((s) => s < this.state.size).sort((a, b) => a - b)) {
+      root = extendRoot(root, this.state.notices.slice(from, size));
+      from = size;
+      roots.set(size, root);
+    }
+    return roots;
+  }
+
   snapshot(): DeviceState {
     return { ...this.state, notices: [...this.state.notices] };
   }
 
   isCurrent(now: number): boolean {
-    return this.state.time > 0 && now - this.state.time <= MAX_AGE_SECONDS;
+    return !this.state.conflict && this.state.time > 0 && now - this.state.time <= MAX_AGE_SECONDS;
   }
 
   /** `added` holds only the notices after the ones this device already has. */
@@ -93,7 +117,7 @@ export class RecallDevice {
       return { ok: false, reason: "history was rewritten" };
     }
 
-    this.state = { size: h.size, root: h.root, time: h.time, notices: this.state.notices.concat(added.data) };
+    this.state = { ...this.state, size: h.size, root: h.root, time: h.time, notices: this.state.notices.concat(added.data) };
     this.index(added.data);
     return { ok: true, added: added.data.length };
   }

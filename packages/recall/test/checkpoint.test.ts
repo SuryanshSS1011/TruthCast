@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { MAX_MEMO_BYTES, comparePublicRecord, encodeCheckpoint, readCheckpoint, refreshDevice, solanaReader } from "../src/checkpoint.js";
+import { RecallDevice } from "../src/device.js";
+import { checkFact, createFact } from "../src/facts.js";
+import { fingerprint, signHead, type Head, type Notice } from "../src/log.js";
+import { encodeNotice, type FeedReader } from "../src/sync.js";
+import { DAY, START, blindCosign, headFor, makeKeys } from "./helpers.js";
+
+const keys = makeKeys();
+const HIDDEN = "10.1000/hidden";
+const entry = (seq: number, doi: string): Notice => ({ seq, source: "retraction-watch", kind: "retraction", id: fingerprint(doi), date: "2026-12-01" });
+const published = (log: Notice[], time = START) => blindCosign(headFor(log, time, keys.feed), keys);
+const memo = (head: Head) => encodeCheckpoint(head, keys.trust);
+const feed = (log: Notice[], time = START): FeedReader => async (path) =>
+  path === "head.json" ? JSON.stringify(published(log, time)) : log.map(encodeNotice).join("\n");
+
+const honest = [entry(0, "10.1000/a"), entry(1, HIDDEN), entry(2, "10.1000/b")];
+/** The same feed keys, signing a history without one retraction. */
+const forked = [entry(0, "10.1000/a"), entry(1, "10.1000/b"), entry(2, "10.1000/c")];
+
+const refresh = (device: RecallDevice, readFeed: FeedReader, memos: string[] | null, now = START) =>
+  refreshDevice({
+    device,
+    empty: () => new RecallDevice(keys.trust),
+    trust: keys.trust,
+    readFeed,
+    readLedger: async () => {
+      if (!memos) throw new Error("blocked");
+      return memos;
+    },
+    now,
+  });
+const stateOf = async (device: RecallDevice, doi: string, now = START) =>
+  (await checkFact(createFact(doi, START, "f"), device, async () => ({ retracted: true }), now)).state;
+
+test("a checkpoint fits in one memo and survives the trip", () => {
+  const head = { ...published(honest), size: 999_999_999 };
+  const signed = blindCosign({ ...head, signature: signHead(head, keys.feed), cosignatures: {} }, keys);
+  assert.ok(memo(signed).length <= MAX_MEMO_BYTES);
+  const read = readCheckpoint(`[393] ${memo(signed)}`, keys.trust);
+  assert.deepEqual([read?.size, read?.root, read?.time], [signed.size, signed.root, signed.time]);
+});
+
+test("ignores checkpoints that the feed and enough witnesses did not sign", () => {
+  const unsigned = headFor(honest, START, keys.feed);
+  assert.throws(() => memo(unsigned));
+  const good = memo(published(honest));
+  const parts = good.split(" ");
+  const repeated = [...parts.slice(0, 5), parts[5], parts[5]].join(" ");
+  const other = makeKeys();
+  const stranger = encodeCheckpoint(blindCosign(headFor(honest, START, other.feed), other), other.trust);
+  for (const bad of ["", "hello", good.slice(0, -100), good.replace(" 3 ", " 4 "), repeated, stranger, `${parts[0]} x y z`]) {
+    assert.equal(readCheckpoint(bad, keys.trust), null);
+  }
+});
+
+test("a feed and two witnesses together can no longer hide a notice from one person", async () => {
+  const before = await refresh(new RecallDevice(keys.trust), feed(forked), []);
+  assert.equal(await stateOf(before.device, HIDDEN), "clear"); // Without the public record, nothing looks wrong.
+
+  const { device, record } = await refresh(new RecallDevice(keys.trust), feed(forked), [memo(published(honest))]);
+  assert.equal(record.state, "conflict");
+  assert.equal(await stateOf(device, HIDDEN), "unknown");
+  assert.equal(await stateOf(device, "10.1000/a"), "confirmed"); // Existing holds stay.
+});
+
+test("notices a shorter history that is dated after the public one", async () => {
+  const shorter = honest.slice(0, 1);
+  const { record } = await refresh(new RecallDevice(keys.trust), feed(shorter, START), [memo(published(honest, START - 60))]);
+  assert.equal(record.state, "conflict");
+  // A device that is only a little behind is fine.
+  const behind = await refresh(new RecallDevice(keys.trust), feed(shorter, START - 60), [memo(published(honest)), memo(published(shorter, START - 60))]);
+  assert.equal(behind.record.state, "matches");
+});
+
+test("a posted second history is proof for everyone, also those shown the honest one", async () => {
+  const { record } = await refresh(new RecallDevice(keys.trust), feed(honest), [memo(published(forked)), memo(published(honest))]);
+  assert.equal(record.state, "conflict");
+});
+
+test("blocking Solana does not hide a known conflict, and a clean feed ends it", async () => {
+  const first = await refresh(new RecallDevice(keys.trust), feed(forked), [memo(published(honest))]);
+  const reopened = new RecallDevice(keys.trust, first.device.snapshot());
+  const blocked = await refresh(reopened, feed(forked), null);
+  assert.equal(blocked.record.state, "conflict");
+  const empty = await refresh(blocked.device, feed(honest), []);
+  assert.equal(empty.record.state, "conflict");
+  const fixed = await refresh(empty.device, feed(honest), [memo(published(honest))]);
+  assert.equal(fixed.record.state, "matches");
+  assert.equal(await stateOf(fixed.device, HIDDEN), "confirmed");
+});
+
+test("a server that lies or fails can remove the extra check, but not cause a false alarm", async () => {
+  const states = [];
+  for (const memos of [null, [], ["junk"], [memo(published(honest)).replace(/ 3 /, " 2 ")]]) {
+    const { device, record } = await refresh(new RecallDevice(keys.trust), feed(honest), memos);
+    states.push(record.state);
+    assert.equal(await stateOf(device, "10.1000/other"), "clear");
+  }
+  assert.deepEqual(states, ["unreachable", "none", "none", "none"]);
+});
+
+test("says when the public record has stopped", () => {
+  const device = new RecallDevice(keys.trust);
+  device.update(published(honest, START + 10 * DAY), honest, START + 10 * DAY);
+  assert.equal(comparePublicRecord(device, [memo(published(honest))], keys.trust).state, "overdue");
+});
+
+test("reads memos from Solana and refuses failed answers", async () => {
+  const answer = (body: unknown, status = 200) => (async () => Response.json(body, { status })) as unknown as typeof fetch;
+  const result = [{ memo: "[1] a", err: null }, { memo: null, err: null }, { memo: "[1] b", err: { failed: true } }];
+  assert.deepEqual(await solanaReader("http://x", "address", answer({ result }))(), ["[1] a"]);
+  await assert.rejects(solanaReader("http://x", "address", answer({ error: { code: 1 } }))());
+  await assert.rejects(solanaReader("http://x", "address", answer({}, 429))());
+});

@@ -1,23 +1,27 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createHead, extendRoot, fingerprint, signHead, EMPTY_ROOT, type Notice } from "@truthcast/recall/log";
+import { createHead, extendRoot, fingerprint, signHead, EMPTY_ROOT, type Head, type Notice } from "@truthcast/recall/log";
+import { encodeCheckpoint } from "@truthcast/recall/checkpoint";
 import { encodeNotice } from "@truthcast/recall/sync";
-import { FEED_KEY, WITNESS_KEYS } from "../recallKeys";
+import { FEED_KEY, TEST_TRUST, WITNESS_KEYS } from "../recallKeys";
 
 const HELD = "10.1000/held";
 const BOTH = "10.1000/both";
 
-function buildFeed(ageDays = 0) {
+function buildFeed(ageDays = 0, kept = 3) {
   const entry = (seq: number, source: Notice["source"], doi: string): Notice => ({
     seq, source, kind: "retraction", id: fingerprint(doi), date: "2026-12-01",
   });
-  const log = [entry(0, "retraction-watch", HELD), entry(1, "publisher", BOTH), entry(2, "retraction-watch", BOTH)];
+  const log = [entry(0, "retraction-watch", HELD), entry(1, "publisher", BOTH), entry(2, "retraction-watch", BOTH)].slice(0, kept);
   const time = Math.floor(Date.now() / 1000) - ageDays * 86_400;
   const head = createHead(log.length, extendRoot(EMPTY_ROOT, log), time, FEED_KEY);
   head.cosignatures = { a: signHead(head, WITNESS_KEYS.a), b: signHead(head, WITNESS_KEYS.b) };
   return { head, notices: log.map(encodeNotice).join("\n") + "\n" };
 }
 
-async function serve(page: Page, feed = buildFeed()) {
+async function serve(page: Page, feed = buildFeed(), onSolana: Head | null = feed.head) {
+  await page.route("https://api.devnet.solana.com/**", (r) =>
+    onSolana ? r.fulfill({ json: { result: [{ memo: `[400] ${encodeCheckpoint(onSolana, TEST_TRUST)}`, err: null }] } }) : r.abort()
+  );
   await page.route("**/feed/head.json", (r) => r.fulfill({ json: feed.head }));
   await page.route("**/feed/notices/00000.txt", (r) => r.fulfill({ body: feed.notices }));
   await page.route("https://api.crossref.org/works/**", (r) =>
@@ -37,7 +41,7 @@ test.describe("Recalls page", () => {
   test("holds facts whose papers were retracted, and only those", async ({ page }) => {
     await serve(page);
     await page.goto("/recalls");
-    await expect(page.getByText(/up to date as of/i)).toBeVisible();
+    await expect(page.getByText(/up to date as of.*matches the public record/i)).toBeVisible();
     await save(page, `First finding https://doi.org/${BOTH}`);
     await save(page, "Second finding https://doi.org/10.1000/sound");
     await save(page, "Third finding with no source");
@@ -76,5 +80,21 @@ test.describe("Recalls page", () => {
     await serve(page, { ...feed, notices: feed.notices.replace("wr ", "wi ") });
     await page.goto("/recalls");
     await expect(page.getByText(/recall data is out of date/i)).toBeVisible();
+  });
+
+  test("warns when this browser is shown a different history than the public record", async ({ page }) => {
+    await serve(page, buildFeed(0, 1), buildFeed(1).head);
+    await page.goto("/recalls");
+    await expect(page.getByText(/does not match the public record on Solana/i)).toBeVisible();
+    await save(page, `Hidden finding https://doi.org/${BOTH}`);
+    await expect(page.getByText("Not checked", { exact: true })).toBeVisible();
+  });
+
+  test("keeps working when Solana cannot be reached, and says so", async ({ page }) => {
+    await serve(page, buildFeed(), null);
+    await page.goto("/recalls");
+    await expect(page.getByText(/Solana could not be checked/i)).toBeVisible();
+    await save(page, `Finding https://doi.org/${BOTH}`);
+    await expect(page.getByText("Retracted", { exact: true })).toBeVisible();
   });
 });

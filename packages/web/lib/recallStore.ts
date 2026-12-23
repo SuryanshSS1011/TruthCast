@@ -10,6 +10,7 @@ const DB_NAME = 'truthcast-recall';
 const STORE = 'device';
 
 export const FEED_URL = process.env.NEXT_PUBLIC_RECALL_FEED_URL || '/feed';
+export const SOLANA_URL = process.env.NEXT_PUBLIC_SOLANA_RPC_URL || 'https://api.devnet.solana.com';
 
 /** Public keys come from the site's own code, never from the feed they are used to check. */
 export function readTrust(): Trust | null {

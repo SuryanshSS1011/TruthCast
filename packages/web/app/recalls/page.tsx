@@ -4,8 +4,16 @@ import { useState } from 'react';
 import { Alert, Box, Button, Container, TextField, Typography } from '@mui/material';
 import Navbar from '@/components/mui/Navbar';
 import FactCard from '@/components/recalls/FactCard';
+import type { PublicRecord } from '@truthcast/recall/checkpoint';
 import { useRecalls, type FeedStatus } from '@/hooks/useRecalls';
 import { COLORS } from '@/theme/theme';
+
+const RECORD_NOTE: Partial<Record<PublicRecord['state'], string>> = {
+  matches: ' It matches the public record on Solana.',
+  overdue: ' It matches the public record on Solana, but that record has not been updated lately.',
+  none: ' The public record on Solana has nothing to compare it with yet.',
+  unreachable: ' The public record on Solana could not be checked.',
+};
 
 function FeedAlert({ feed }: { feed: FeedStatus }) {
   if (feed.state === 'loading') return <Alert severity="info">Checking the recall feed…</Alert>;
@@ -13,6 +21,14 @@ function FeedAlert({ feed }: { feed: FeedStatus }) {
     return <Alert severity="warning">The recall feed is not set up yet, so saved facts are not being checked.</Alert>;
   }
   const day = feed.updatedAt ? new Date(feed.updatedAt * 1000).toLocaleDateString() : null;
+  if (feed.record === 'conflict') {
+    return (
+      <Alert severity="error">
+        This recall data does not match the public record on Solana, so notices may be hidden from you. “No notice” may be
+        wrong until this is fixed.
+      </Alert>
+    );
+  }
   if (feed.state === 'out-of-date') {
     return (
       <Alert severity="error">
@@ -23,6 +39,7 @@ function FeedAlert({ feed }: { feed: FeedStatus }) {
   return (
     <Alert severity="success">
       Up to date as of {day}, with {feed.notices.toLocaleString()} notices checked on this device.
+      {RECORD_NOTE[feed.record]}
       {feed.problem ? ' The latest update could not be used.' : ''}
     </Alert>
   );
