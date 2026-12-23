@@ -151,10 +151,11 @@ export type HoldReason =
 
 export type Assessment =
   | { status: "clear" }
-  | { status: "on-hold" | "confirmed"; reason: HoldReason; evidence: string };
+  | { status: "on-hold" | "confirmed"; reason: HoldReason; evidence: string }
+  | { status: "questioned"; reason: "journal concern"; evidence: string };
 
 /**
- * Any source that says "retracted" is enough for a hold. "Confirmed" needs both the
+ * Any source that says "retracted" is enough for a hold. A concern alone is only a caution. "Confirmed" needs both the
  * publisher's live record and Retraction Watch's entry in the witnessed log, which reach
  * the device by separate routes. `evidence` changes whenever the case for a hold changes.
  */
@@ -162,10 +163,12 @@ export function assess(words: Partial<Record<NoticeSource, SourceWord>>, live: L
   const logged = (source: NoticeSource) => words[source]?.kind === "retraction";
   const publisher = live?.retracted ?? false;
   const watch = logged("retraction-watch");
-  if (!publisher && !watch && !logged("publisher")) return { status: "clear" };
+  const held = publisher || watch || logged("publisher");
+  if (!held && !Object.values(words).some((w) => w.kind === "concern")) return { status: "clear" };
 
   // Names what each source says and when, not where it is in the log, so a repeat is not new evidence.
   const evidence = Object.entries(words).map(([source, w]) => `${source[0]}:${w.kind}:${w.date}`).sort().join(" ");
+  if (!held) return { status: "questioned", reason: "journal concern", evidence };
   if (publisher && watch) return { status: "confirmed", reason: "both sources", evidence: `${evidence}+confirmed` };
   if (live === null) return { status: "on-hold", reason: "publisher record not checked yet", evidence };
   const reversed = Object.values(words).some((w) => w.kind === "reinstatement");

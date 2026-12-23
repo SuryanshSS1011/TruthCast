@@ -34,7 +34,7 @@ function FeedAlert({ feed }: { feed: FeedStatus }) {
   if (feed.state === 'out-of-date') {
     return (
       <Alert severity="error">
-        Recall data is out of date{day ? ` (last good update: ${day})` : ''}. “No retraction notice” may be wrong until it updates.
+        Recall data is out of date{day ? ` (last good update: ${day})` : ''}. “No notice” may be wrong until it updates.
       </Alert>
     );
   }
@@ -60,7 +60,7 @@ export default function RecallsPage() {
           Recalls
         </Typography>
         <Typography sx={{ color: COLORS.text.secondary, mb: 3, lineHeight: 1.7 }}>
-          Save a fact with the paper it came from. If the paper is retracted, the fact goes on hold here. Your facts stay in
+          Save a fact with the paper it came from. If the paper is retracted, the fact goes on hold here. If its journal raises a concern, you are told. Your facts stay in
           this browser. When a paper has a notice, its DOI is sent to Crossref to read the publisher’s record.
         </Typography>
 

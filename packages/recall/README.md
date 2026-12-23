@@ -1,8 +1,8 @@
 # TruthCast recall network
 
-When a study is retracted, this finds the saved facts that rest on it and puts them on hold, for people and for AI assistants. It uses only free services.
+When a study is retracted, this finds the saved facts that rest on it and puts them on hold, for people and for AI assistants. When a journal raises a formal concern about a study, it adds a caution. It uses only free services.
 
-This version covers research retractions. Facts are matched by DOI, so a fact without one is shown as "not watched". Corrections and expressions of concern are not covered.
+This version covers research retractions. Facts are matched by DOI, so a fact without one is shown as "not watched". Corrections are not covered.
 
 ## How it works
 
@@ -11,6 +11,7 @@ This version covers research retractions. Facts are matched by DOI, so a fact wi
 3. **Your device.** It downloads the log, checks the signatures and compares it with your saved facts locally. Only when a paper has a notice is its DOI sent to Crossref, to read the publisher's record.
 4. **Public record.** The signed summary of each published log is also posted to Solana's free test network. Your device compares its copy with that record, so the feed cannot show you a different history from everyone else. If they differ, the page and the assistant say so, and "no notice" becomes "not checked". If Solana already shows a newer update than your copy, they say that a recent notice may be missing.
 5. **Holds.** One source is enough for a hold. "Retracted" needs both the publisher's live record and Retraction Watch.
+6. **Cautions.** An expression of concern is a journal's formal warning that a paper may be unreliable. It never puts a fact on hold. It shows as "Concern raised", and turns into a hold if the paper is retracted.
 
 A notice holds a source, a status, a date and a fingerprint of the DOI. It has no room for text, and it can never change or delete a saved fact.
 

@@ -8,7 +8,8 @@ import type { RecallDevice, UpdateResult } from "./device.js";
 export const CHUNK_SIZE = 4096;
 export const chunkName = (index: number) => `notices/${String(index).padStart(5, "0")}.txt`;
 
-const CODE = { publisher: "p", "retraction-watch": "w", retraction: "r", reinstatement: "i" } as const;
+const CODE = { publisher: "p", "retraction-watch": "w", retraction: "r", concern: "c", reinstatement: "i" } as const;
+const KIND = { r: "retraction", c: "concern", i: "reinstatement" } as const;
 
 /** One notice per line, for example "wr 2026-12-01 <fingerprint>". The line number gives its place. */
 export const encodeNotice = (n: Notice) => `${CODE[n.source]}${CODE[n.kind]} ${n.date} ${n.id}`;
@@ -18,12 +19,12 @@ export function decodeChunk(text: string, firstSeq: number): Notice[] {
     .split("\n")
     .filter((line) => line !== "")
     .map((line, i) => {
-      const m = /^([pw])([ri]) (\S{10}) (\S{64})$/.exec(line);
+      const m = /^([pw])([rci]) (\S{10}) (\S{64})$/.exec(line);
       if (!m) throw new Error("malformed notice line");
       return NoticeSchema.parse({
         seq: firstSeq + i,
         source: m[1] === "p" ? "publisher" : "retraction-watch",
-        kind: m[2] === "r" ? "retraction" : "reinstatement",
+        kind: KIND[m[2] as keyof typeof KIND],
         date: m[3],
         id: m[4],
       });

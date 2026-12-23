@@ -2,23 +2,25 @@
 
 import { useState } from 'react';
 import { Box, Button, Chip, Paper, TextField, Typography } from '@mui/material';
-import type { HoldReason } from '@truthcast/recall/device';
+import type { Assessment } from '@truthcast/recall/device';
 import type { Fact, FactStatus } from '@truthcast/recall/facts';
 import { COLORS } from '@/theme/theme';
 
 const LOOK: Record<FactStatus['state'], { label: string; tone: keyof typeof COLORS.verdict }> = {
   confirmed: { label: 'Retracted', tone: 'FALSE' },
   'on-hold': { label: 'On hold', tone: 'MISLEADING' },
+  questioned: { label: 'Concern raised', tone: 'CONFLICTING' },
   'cleared-by-person': { label: 'Kept by you', tone: 'CONFLICTING' },
-  clear: { label: 'No retraction notice', tone: 'TRUE' },
+  clear: { label: 'No notice', tone: 'TRUE' },
   'not-watched': { label: 'Not watched', tone: 'UNVERIFIABLE' },
   unknown: { label: 'Not checked', tone: 'UNVERIFIABLE' },
 };
 
-const REASON: Record<HoldReason, string> = {
+const REASON: Record<Extract<Assessment, { reason: string }>['reason'], string> = {
   'both sources': 'The publisher and Retraction Watch both list this paper as retracted.',
   'one source': 'One source lists this paper as retracted. The other does not, so this is not confirmed.',
   'sources disagree': 'The sources disagree. The retraction may have been reversed, or one record may be out of date.',
+  'journal concern': 'The journal has raised a concern about this paper. It is not retracted, but check it before you rely on it.',
   'publisher record not checked yet': 'There is a notice about this paper, but the publisher’s record has not been checked yet.',
 };
 
@@ -37,7 +39,8 @@ export default function FactCard({ fact, status, onClear, onUndo, onRemove }: Pr
   const { label, tone } = LOOK[state];
   const colors = COLORS.verdict[tone];
   const flagged = status?.papers.filter((p) => p.assessment.status !== 'clear') ?? [];
-  const held = state === 'on-hold' || state === 'confirmed';
+  const held = state === 'on-hold' || state === 'confirmed' || state === 'questioned';
+  const flag = flagged.some((p) => p.assessment.status !== 'questioned') ? 'hold' : 'caution';
 
   return (
     <Paper component="li" sx={{ p: 3, border: `1px solid ${held ? colors.border : COLORS.bg.border}`, backgroundImage: 'none' }}>
@@ -76,18 +79,18 @@ export default function FactCard({ fact, status, onClear, onUndo, onRemove }: Pr
         >
           <Typography sx={{ color: COLORS.text.secondary, fontSize: '0.8125rem' }}>
             {state === 'confirmed' ? 'Two sources say this paper was retracted. Keep the fact only if you have checked it another way. ' : ''}
-            The hold comes back if a source says something new.
+            The {flag} comes back if a source says something new.
           </Typography>
           <TextField label="Why are you keeping it? (optional)" size="small" value={note} onChange={(e) => setNote(e.target.value)} inputProps={{ maxLength: 500 }} />
           <Box sx={{ display: 'flex', gap: 1 }}>
-            <Button type="submit" variant="contained" size="small">Clear the hold</Button>
+            <Button type="submit" variant="contained" size="small">Clear the {flag}</Button>
             <Button size="small" onClick={() => setReviewing(false)}>Cancel</Button>
           </Box>
         </Box>
       ) : (
         <Box sx={{ mt: 2, display: 'flex', gap: 1 }}>
           {held && <Button size="small" variant="outlined" onClick={() => setReviewing(true)}>I checked, keep it</Button>}
-          {state === 'cleared-by-person' && <Button size="small" variant="outlined" onClick={onUndo}>Put the hold back</Button>}
+          {state === 'cleared-by-person' && <Button size="small" variant="outlined" onClick={onUndo}>Put the {flag} back</Button>}
           <Button size="small" color="inherit" onClick={onRemove}>Remove</Button>
         </Box>
       )}

@@ -5,12 +5,17 @@ import { Readable } from "node:stream";
 import { parse } from "csv-parse";
 import { decodePercent } from "../src/doi.js";
 import type { Observed, Word } from "../src/keeper.js";
-import { cleanDate } from "../src/log.js";
+import { cleanDate, type NoticeSource } from "../src/log.js";
 import { publisherSaysRetracted } from "../src/publisher.js";
 
 const WATCH_CSV = "https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_watch.csv";
 const CROSSREF = "https://api.crossref.org/works";
-const UPDATE_TYPES = ["retraction", "withdrawal", "removal"];
+const UPDATE_KINDS: Record<string, Word["kind"]> = {
+  retraction: "retraction",
+  withdrawal: "retraction",
+  removal: "retraction",
+  expression_of_concern: "concern",
+};
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** Some records hold an encoded DOI, or one with a share tracker such as "#.Xyz1" stuck to it. */
@@ -24,6 +29,32 @@ export function watchDate(text: string): string | null {
   return m ? `${m[3]}-${pad(Number(m[1]))}-${pad(Number(m[2]))}` : null;
 }
 
+/**
+ * Keeps one word per paper, whatever order the entries come in. A retraction is never softened
+ * by a concern. A concern counts after a reinstatement only if it is not older.
+ */
+function newestWords() {
+  const verdicts = new Map<string, Word>();
+  const concerns = new Map<string, Word>();
+  return {
+    add(doi: string, word: Word) {
+      const words = word.kind === "concern" ? concerns : verdicts;
+      const before = words.get(doi);
+      // On the same day, keep the retraction: a needless hold is the safer mistake.
+      if (!before || word.date > before.date || (word.date === before.date && word.kind === "retraction")) words.set(doi, word);
+    },
+    from(source: NoticeSource): Observed {
+      const observed: Observed = {};
+      for (const [doi, word] of verdicts) observed[doi] = { [source]: word };
+      for (const [doi, word] of concerns) {
+        const verdict = verdicts.get(doi);
+        if (!verdict || (verdict.kind === "reinstatement" && word.date >= verdict.date)) observed[doi] = { [source]: word };
+      }
+      return observed;
+    },
+  };
+}
+
 /** `file` reads a downloaded copy instead of the network. */
 export async function observeRetractionWatch(file?: string): Promise<Observed> {
   let input: Readable;
@@ -34,20 +65,16 @@ export async function observeRetractionWatch(file?: string): Promise<Observed> {
     if (!response.ok || !response.body) throw new Error(`Retraction Watch data answered ${response.status}`);
     input = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
   }
-  const observed: Observed = {};
+  const newest = newestWords();
   const rows = input.pipe(parse({ columns: true, relax_quotes: true, relax_column_count: true, bom: true }));
   for await (const row of rows as AsyncIterable<Record<string, string>>) {
-    const kind = { Retraction: "retraction", Reinstatement: "reinstatement" }[row.RetractionNature ?? ""] as Word["kind"] | undefined;
+    const kind = { Retraction: "retraction", "Expression of concern": "concern", Reinstatement: "reinstatement" }[row.RetractionNature ?? ""] as Word["kind"] | undefined;
     const doi = cleanDoi(row.OriginalPaperDOI);
     const date = cleanDate(watchDate(row.RetractionDate ?? ""));
     if (!kind || !isDoi(doi)) continue;
-    const before = observed[doi]?.["retraction-watch"];
-    // The latest word wins. On the same day, keep the retraction: a needless hold is the safer mistake.
-    if (!before || date > before.date || (date === before.date && kind === "retraction")) {
-      observed[doi] = { "retraction-watch": { kind, date } };
-    }
+    newest.add(doi, { kind, date });
   }
-  return observed;
+  return newest.from("retraction-watch");
 }
 
 type DateParts = { "date-parts"?: (number | null)[][] };
@@ -73,8 +100,8 @@ async function crossref(url: string): Promise<any> {
 
 /** Publisher notices added or changed since a day, or all of them when `since` is left out. */
 export async function observePublishers(since?: string): Promise<Observed> {
-  const observed: Observed = {};
-  for (const type of UPDATE_TYPES) {
+  const newest = newestWords();
+  for (const type of Object.keys(UPDATE_KINDS)) {
     let cursor = "*";
     let seen = 0;
     for (;;) {
@@ -88,9 +115,8 @@ export async function observePublishers(since?: string): Promise<Observed> {
         for (const u of work["update-to"] ?? []) {
           const doi = cleanDoi(u.DOI);
           const date = cleanDate(crossrefDate(u.updated) ?? crossrefDate(work.created));
-          if (u.source !== "publisher" || !UPDATE_TYPES.includes((u.type ?? "").toLowerCase()) || !isDoi(doi)) continue;
-          const before = observed[doi]?.publisher;
-          if (!before || date > before.date) observed[doi] = { publisher: { kind: "retraction", date } };
+          const kind = UPDATE_KINDS[(u.type ?? "").toLowerCase()];
+          if (u.source === "publisher" && kind && isDoi(doi)) newest.add(doi, { kind, date });
         }
       }
       seen += page.items.length;
@@ -105,7 +131,7 @@ export async function observePublishers(since?: string): Promise<Observed> {
       await pause(1000);
     }
   }
-  return observed;
+  return newest.from("publisher");
 }
 
 export function merge(...parts: Observed[]): Observed {

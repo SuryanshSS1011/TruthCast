@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { MISSING_GRACE_SECONDS, newWitnessState, proposeNotices, reviewAndCosign, type Observed } from "../src/keeper.js";
 import { fingerprint, type Notice } from "../src/log.js";
-import { observePublishers, recheckReversals, watchDate } from "../scripts/observe.js";
+import { observePublishers, observeRetractionWatch, recheckReversals, watchDate } from "../scripts/observe.js";
 import { DAY, START, headFor, makeKeys } from "./helpers.js";
 
 const keys = makeKeys();
@@ -153,4 +156,43 @@ test("short and full reads give the same dates for reversals", async (t) => {
   assert.deepEqual(proposeNotices(log, await recheckReversals(outsideWindow, false)), []);
   title = "A study";
   assert.deepEqual((await recheckReversals(outsideWindow, false))["10.1000/a"], (await recheckReversals(withNotice, true))["10.1000/a"]);
+});
+
+test("a concern never replaces a retraction, whatever the order of the entries", async () => {
+  const rows = [
+    ["10.1000/a", "Retraction", "1/1/2020"], ["10.1000/a", "Expression of concern", "1/1/2022"],
+    ["10.1000/b", "Expression of concern", "1/1/2020"],
+    ["10.1000/c", "Expression of concern", "1/1/2020"], ["10.1000/c", "Reinstatement", "1/1/2021"],
+    ["10.1000/d", "Reinstatement", "1/1/2020"], ["10.1000/d", "Expression of concern", "1/1/2021"], ["10.1000/d", "Retraction", "1/1/2019"],
+  ];
+  const file = join(mkdtempSync(join(tmpdir(), "recall-")), "watch.csv");
+  for (const order of [rows, [...rows].reverse()]) {
+    writeFileSync(file, ["OriginalPaperDOI,RetractionNature,RetractionDate", ...order.map((r) => r.join(","))].join("\n"));
+    const seen = await observeRetractionWatch(file);
+    assert.deepEqual("abcd".split("").map((p) => seen[`10.1000/${p}`]?.["retraction-watch"]?.kind), ["retraction", "concern", "reinstatement", "concern"]);
+  }
+});
+
+test("a short read that sees only the concern does not soften an older retraction", () => {
+  const log = proposeNotices([], { "10.1000/a": { publisher: word("retraction", "2020-01-01") } });
+  const short: Observed = { "10.1000/a": { publisher: word("concern") } };
+  assert.deepEqual(proposeNotices(log, short), []);
+  assert.ok("signature" in review(log, short, review(log, { "10.1000/a": { publisher: word("retraction", "2020-01-01") } }).state, START + DAY));
+  // A full read that no longer shows the retraction is a real change.
+  assert.equal(proposeNotices(log, short, { allPublisherNotices: true })[0]?.kind, "concern");
+});
+
+test("a feed cannot turn a retraction into a mere concern", () => {
+  const observed: Observed = { "10.1000/a": { "retraction-watch": word("retraction") } };
+  const log = proposeNotices([], observed);
+  const softened: Notice[] = [...log, { ...log[0]!, seq: 1, kind: "concern", date: "2026-12-02" }];
+  assert.match((review(softened, observed) as { refused: string }).refused, /not backed/);
+  assert.match((review([{ ...log[0]!, kind: "concern" }], observed) as { refused: string }).refused, /not backed/);
+});
+
+test("a concern that its source withdraws is lifted", () => {
+  const log = proposeNotices([], { "10.1000/a": { "retraction-watch": word("concern") } });
+  const lifted = log.concat(proposeNotices(log, {}));
+  assert.equal(lifted.at(-1)?.kind, "reinstatement");
+  assert.ok("signature" in review(lifted, {}));
 });

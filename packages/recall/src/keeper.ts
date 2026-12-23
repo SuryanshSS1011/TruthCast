@@ -49,6 +49,8 @@ export function findMissing(log: readonly Notice[], observed: Observed, coverage
       const before = last.get(`${source}:${id}`);
       const date = cleanDate(word.date);
       if (word.kind === before?.kind && date === before.date) continue;
+      // A shorter look at the publishers can show a concern and miss the older retraction.
+      if (word.kind === "concern" && before?.kind === "retraction" && !isWhole(source, coverage)) continue;
       // A reversal only matters if somebody was told about the retraction.
       const told = SOURCES.some((s) => last.get(`${s}:${id}`)?.kind === "retraction" || words[s]?.kind === "retraction");
       if (word.kind === "reinstatement" && !before && !told) continue;
@@ -58,7 +60,7 @@ export function findMissing(log: readonly Notice[], observed: Observed, coverage
 
   for (const source of SOURCES) {
     if (!isWhole(source, coverage)) continue;
-    const listed = [...last.values()].filter((n) => n.source === source && n.kind === "retraction");
+    const listed = [...last.values()].filter((n) => n.source === source && n.kind !== "reinstatement");
     const dropped = listed.filter((n) => !seen.has(`${source}:${n.id}`));
     // A few entries are dropped each month. Many at once means the download was cut short.
     if (dropped.length > Math.max(20, listed.length / 100)) {
