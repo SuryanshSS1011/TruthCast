@@ -33,7 +33,7 @@ One person holding every witness key adds no real protection. Before a public la
 
 ## Connect an AI assistant
 
-The assistant gets two tools over MCP: `save_fact` and `check_facts`.
+The assistant gets two tools over MCP: `save_fact` and `check_facts`. If your assistant has a place for its own instructions, add this line: "Before you use a saved note, call check_facts." In our tests, small open models never checked unasked and always did with that line. The server sends the line too, but not every app passes it on.
 
 ```json
 {

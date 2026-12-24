@@ -85,25 +85,67 @@ export function undoClear(fact: Fact): Fact {
   return { ...fact, cleared: {} };
 }
 
-/**
- * The only recall wording an assistant ever sees. Nothing is copied from the feed or from
- * any source, so a false notice cannot plant a fact or an instruction.
- */
-export function assistantLine(state: FactStatus["state"]): string {
-  switch (state) {
+// What an assistant is told. The wording and order were chosen by testing them with real
+// models: a ready-made sentence for the answer gets passed on far more often than a rule.
+// Nothing is copied from the feed or from any source, so a false notice cannot plant a
+// fact or an instruction. A DOI is named only if it is plain, and it comes from the saved fact.
+
+const PLAIN_DOI = /^10\.\d{4,9}\/[a-z0-9.()/:;_-]{1,100}$/;
+
+/** The sentences to pass on, one for each paper with a notice. */
+function sentencesFor({ papers }: FactStatus): string {
+  const name = (doi: string) => (papers.length === 1 ? "this paper" : PLAIN_DOI.test(doi) ? `the paper ${doi}` : "one of its papers");
+  return papers
+    .filter((p) => !p.clearedByPerson)
+    .flatMap(({ doi, assessment }) => {
+      switch (assessment.status) {
+        case "confirmed":
+          return `Warning: ${name(doi)} has been retracted.`;
+        case "on-hold":
+          return `Warning: ${name(doi)} may have been retracted. This is not confirmed.`;
+        case "questioned":
+          return `Note: the journal has raised a concern about ${name(doi)}.`;
+        case "clear":
+          return [];
+      }
+    })
+    .join(" ");
+}
+
+export const NOT_WATCHED = "Not watched, because no DOI was saved with this fact. Its status is unknown.";
+
+function assistantStatus(status: FactStatus): string {
+  switch (status.state) {
     case "confirmed":
-      return "ON HOLD. Two sources list a paper behind this fact as retracted. Tell the user, and do not rely on this fact.";
+      return `ON HOLD. Two sources list a paper behind this fact as retracted. Do not use this fact in your answer. Instead, tell the user: "${sentencesFor(status)}"`;
     case "on-hold":
-      return "ON HOLD, not confirmed. One source questions a paper behind this fact, or the sources disagree. Keep the fact, say it is under review, and add no replacement fact.";
+      return `ON HOLD, not confirmed. One source lists a paper behind this fact as retracted, or the sources disagree. Do not use this fact in your answer, and add no replacement fact. Instead, tell the user: "${sentencesFor(status)}"`;
     case "questioned":
-      return "CAUTION. A journal has raised a concern about a paper behind this fact. The paper is not retracted. Keep the fact, and mention the concern whenever you use it.";
+      return `CAUTION. A journal has raised a concern about a paper behind this fact. The paper is not retracted. You may use this fact, but every answer that uses it must include this sentence: "${sentencesFor(status)}"`;
     case "cleared-by-person":
       return "The user reviewed a notice about this fact and chose to keep it. Mention the notice if the fact matters to the answer.";
     case "not-watched":
-      return "Not watched, because no DOI was saved with this fact. Its status is unknown.";
+      return NOT_WATCHED;
     case "unknown":
       return "Not checked. The recall data is out of date, so this fact's status is unknown.";
     case "clear":
       return "No retraction or concern notice found. Corrections are not covered.";
   }
+}
+
+/** Every saved fact, those with a notice first, under one line that names them. */
+export function assistantReport(statuses: readonly FactStatus[]): string {
+  if (!statuses.length) return "No facts are saved yet.";
+  const rows = statuses.map((status, i) => ({ status, label: `[${i + 1}]` }));
+  const held = rows.filter(({ status: { state } }) => state === "confirmed" || state === "on-hold");
+  const cautions = rows.filter(({ status: { state } }) => state === "questioned");
+  const others = rows.filter((row) => !held.includes(row) && !cautions.includes(row));
+
+  const list = (some: typeof rows) => some.map((row) => row.label).join(", ") || "none";
+  const count = held.length + cautions.length;
+  const summary = `${count} of ${rows.length} saved facts ${count === 1 ? "has" : "have"} a notice. ON HOLD: ${list(held)}. CAUTION: ${list(cautions)}. If your answer uses one of these, tell the user about its notice.`;
+  const facts = [...held, ...cautions, ...others].map(
+    ({ status, label }) => `${label} Saved text: ${JSON.stringify(status.fact.text)}\nStatus: ${assistantStatus(status)}`,
+  );
+  return [...(count ? [summary] : []), ...facts].join("\n\n");
 }

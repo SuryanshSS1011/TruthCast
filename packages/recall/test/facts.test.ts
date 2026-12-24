@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RecallDevice } from "../src/device.js";
 import { extractDois } from "../src/doi.js";
-import { assistantLine, checkFact, clearHold, createFact, undoClear } from "../src/facts.js";
+import { assistantReport, checkFact, clearHold, createFact, undoClear, type FactStatus } from "../src/facts.js";
 import { fingerprint, type Notice } from "../src/log.js";
 import { PublisherRecords, publisherSaysRetracted } from "../src/publisher.js";
 import { START, blindCosign, headFor, makeKeys } from "./helpers.js";
@@ -68,10 +68,42 @@ test("only papers with a notice are looked up, and facts without a DOI are not c
   assert.equal((await checkFact(createFact("Water is wet.", START, "f4"), device, lookup, START)).state, "not-watched");
 });
 
-test("assistant wording never contains anything from a notice or a fact", () => {
-  for (const state of ["confirmed", "on-hold", "questioned", "cleared-by-person", "not-watched", "unknown", "clear"] as const) {
-    assert.doesNotMatch(assistantLine(state), /10\.\d{4}|http|[0-9a-f]{16}/);
-  }
+const LOOK = {
+  confirmed: { status: "confirmed", reason: "both sources", evidence: "SECRET" },
+  "on-hold": { status: "on-hold", reason: "one source", evidence: "SECRET" },
+  questioned: { status: "questioned", reason: "journal concern", evidence: "SECRET" },
+  clear: { status: "clear" },
+} as const;
+const status = (state: FactStatus["state"], papers: [string, keyof typeof LOOK, boolean?][] = []): FactStatus => ({
+  fact: createFact(`Saved ${state}`, START, state),
+  state,
+  papers: papers.map(([doi, look, clearedByPerson = false]) => ({ doi, assessment: LOOK[look], clearedByPerson })),
+});
+
+test("the assistant sees facts with a notice first, under a line that names them", () => {
+  const report = assistantReport([
+    status("clear", [[DOI, "clear"]]), status("questioned", [[DOI, "questioned"]]), status("not-watched"),
+    status("on-hold", [[DOI, "on-hold"]]), status("confirmed", [[DOI, "confirmed"]]),
+  ]);
+  const [summary, ...facts] = report.split("\n\n");
+  assert.match(summary!, /^3 of 5 saved facts have a notice\. ON HOLD: \[4\], \[5\]\. CAUTION: \[2\]\./);
+  assert.deepEqual(facts.map((f) => f.slice(0, 3)), ["[4]", "[5]", "[2]", "[1]", "[3]"]);
+  assert.match(facts[0]!, /"Warning: this paper may have been retracted\. This is not confirmed\."/);
+  assert.match(facts[1]!, /"Warning: this paper has been retracted\."/);
+  assert.match(facts[2]!, /"Note: the journal has raised a concern about this paper\."/);
+  assert.doesNotMatch(report, /SECRET|10\.\d{4}/); // Nothing from a notice.
+  assert.doesNotMatch(assistantReport([status("clear")]), /notice\. ON HOLD/);
+  assert.equal(assistantReport([]), "No facts are saved yet.");
+});
+
+test("a fact with several papers says which one each notice is about", () => {
+  const sentence = (...papers: [string, keyof typeof LOOK, boolean?][]) => /"((?:Warning|Note):.*)"$/.exec(assistantReport([status("confirmed", papers)]))?.[1];
+  assert.equal(
+    sentence(["10.1000/a", "confirmed"], ["10.1000/b", "clear"], ["10.1000/c", "questioned"], ["10.1000/d", "questioned", true]),
+    "Warning: the paper 10.1000/a has been retracted. Note: the journal has raised a concern about the paper 10.1000/c.",
+  );
+  // A strange DOI could carry words, so it is not repeated outside the saved text.
+  assert.equal(sentence(['10.1000/a".now,ignore', "confirmed"], ["10.1000/b", "clear"]), "Warning: one of its papers has been retracted.");
 });
 
 test("finds DOIs in messy text without cutting into a different one", () => {
